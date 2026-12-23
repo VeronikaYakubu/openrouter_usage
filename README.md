@@ -1,8 +1,31 @@
 # openrouter_usage
 
-A small dark "terminal look" Streamlit page that shows how much of my OpenRouter course key I've used, how fast I'm spending, and whether the credit lasts until the course ends.
+A small dark Streamlit page that shows how much of your OpenRouter key you have used, how fast you are spending, how long the credit lasts, and what a single run of your own app costs.
 
-Data comes straight from OpenRouter's official `GET https://openrouter.ai/api/v1/key` endpoint with my `OPENROUTER_API_KEY` from `.env`. The key never leaves my machine.
+It runs on your computer with your own key. The key is sent only to OpenRouter, and your usage log stays on your computer.
+
+## Quick start
+
+You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which also installs the right Python version.
+
+1. Get the code and open its folder:
+   ```
+   git clone <address of this repository>
+   cd openrouter_usage
+   ```
+2. Create your settings file, then open `.env` in an editor and put your key after `OPENROUTER_API_KEY=`:
+   ```
+   cp .env.example .env
+   ```
+3. Start the page. The first start takes longer, because uv installs the packages:
+   ```
+   uv run streamlit run app.py
+   ```
+4. Open http://localhost:8501. To stop the app, press `Ctrl+C` in the terminal.
+
+**What did a run cost?** Type a name, press Start, use your own app with the same key, then press Stop.
+
+**Never share your key**, and never put it in a commit, an issue or a screenshot.
 
 ## Design
 
@@ -16,8 +39,8 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 ```
 
 - **One job per file.** Only `usage_api.py` talks to OpenRouter. `charts.py` only turns numbers into pictures. `app.py` only arranges things on the page.
-- **OpenRouter has no day-by-day history for a key**, so the app keeps its own: while the page is open it checks every 60 s and appends a row to `data/snapshots.csv` when a usage number changed or a new UTC day started. The more often I open it, the better the chart gets. Spending made while the app was closed is found from the all-time total: exact after one closed night, spread evenly and drawn pale (estimated) after several days. Grey ticks are days before the log began.
-- **Average per day** comes from my log once it covers 3 full days (today is left out, it is unfinished); before that it uses `usage_weekly / days so far this week`, because OpenRouter's week starts on Monday (UTC).
+- **OpenRouter has no day-by-day history for a key**, so the app keeps its own: while the page is open it checks every 60 s and appends a row to `data/snapshots.csv` when a usage number changed or a new UTC day started. The more often you open it, the better the chart gets. Spending made while the app was closed is found from the all-time total: exact after one closed night, spread evenly and drawn pale (estimated) after several days. Grey ticks are days before the log began.
+- **Average per day** comes from your log once it covers 3 full days (today is left out, it is unfinished); before that it uses `usage_weekly / days so far this week`, because OpenRouter's week starts on Monday (UTC).
 - **Colours:** all in `THEME` and `COLORS` in `charts.py` (`config.toml` repeats the few Streamlit needs). Violet = total, blue = today and daily bars, magenta = week, orange = month. The limit is teal normally, amber from 80% used, red from 95%; those three are used for nothing else.
 
 ## Files
@@ -27,6 +50,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `usage_api.py` | Calls OpenRouter, keeps the snapshot log, does the maths |
 | `charts.py` | Gauge and bar chart as SVG |
 | `app.py` | The Streamlit page |
+| `.env.example` | Template for your own `.env` |
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
 | `runs.py` | Measures what one run cost: total at Stop minus total at Start |
 | `test_usage_api.py` | Tests for the maths (no network) |
@@ -35,7 +59,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `test_snapshot.py` | Tests of the automatic snapshot (no network) |
 | `test_runs.py` | Tests of the run cost (no network) |
 | `.streamlit/config.toml` | Dark terminal theme |
-| `data/snapshots.csv` | My usage log (created on first run, not committed) |
+| `data/snapshots.csv` | Your usage log (created on first run, not committed) |
 | `data/last_snapshot.log` | One line: what the last automatic snapshot did (not committed) |
 | `data/current_run.json` | The open run; exists only between Start and Stop (not committed) |
 | `data/runs.csv` | Finished runs (not committed) |
@@ -63,7 +87,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 ## Run
 
 ```
-cd ~/path/to/openrouter_usage
+cd openrouter_usage
 uv run streamlit run app.py        # http://localhost:8501
 uv run python snapshot.py         # save one snapshot by hand
 uv run pytest                      # tests
@@ -116,6 +140,7 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 ## Design log (newest first)
 
+- **2026-12-23:** ready to share: quick start, `.env.example`, and no personal setup notes.
 - **2026-12-23:** fixes from the third review: run files are replaced in one step (never half-written), a run is never logged twice, an answer without a total is refused, an old cached answer is not logged after a newer one, and rows dated in the future are skipped with a warning.
 - **2026-12-23:** table of the last 10 runs. Older ones stay in `data/runs.csv`.
 - **2026-12-23:** Start and Stop buttons. Both ask OpenRouter again instead of using the cached total, and an open run shows its cost so far.

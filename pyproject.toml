@@ -1,7 +1,7 @@
 [project]
 name = "openrouter-usage"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local page that shows OpenRouter usage, spending pace and cost per run"
 authors = [
     { name = "Veronika Yakubu", email = "111531477+VeronikaYakubu@users.noreply.github.com" }
 ]

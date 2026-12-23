@@ -28,13 +28,17 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `charts.py` | Gauge and bar chart as SVG |
 | `app.py` | The Streamlit page |
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
+| `runs.py` | Measures what one run cost: total at Stop minus total at Start (not on the page yet) |
 | `test_usage_api.py` | Tests for the maths (no network) |
 | `test_charts.py` | Tests for the money text and the chart (no network) |
 | `test_app.py` | Tests of the page with a fake OpenRouter answer (no network) |
 | `test_snapshot.py` | Tests of the automatic snapshot (no network) |
+| `test_runs.py` | Tests of the run cost (no network) |
 | `.streamlit/config.toml` | Dark terminal theme |
 | `data/snapshots.csv` | My usage log (created on first run, not committed) |
 | `data/last_snapshot.log` | One line: what the last automatic snapshot did (not committed) |
+| `data/current_run.json` | The open run; exists only between Start and Stop (not committed) |
+| `data/runs.csv` | Finished runs (not committed) |
 
 ## Function contracts
 
@@ -47,6 +51,10 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `should_save(info, snapshots, now)` | API answer, log rows, UTC time | True if the answer adds something new | save anything, look at the limit |
 | `runway(remaining, avg_per_day)` | $ left, $ per day | `(days_left, date)`, `(3650, None)` beyond 10 years, `(0, today)` when used up, or `(None, None)` | guess when there is no limit |
 | `take_snapshot(api_key)` | the key | short text: saved, nothing new or failed | retry, show the key |
+| `start_run(name, usage, now)` | name, total $, UTC time | saves the open run; `ValueError` if one is open | call the API |
+| `open_run()` | the open-run file | dict with name, started, usage, or None | change the file |
+| `finish_run(usage, now)` | total $, UTC time | `Run(name, started, finished, cost)`, also logged; `ValueError` if none is open or the total went down | call the API |
+| `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
 
 ## Run
@@ -100,9 +108,11 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 - `usage_daily` resets at midnight UTC (not at midnight where you live), so "today" follows UTC days.
 - After changing `.env`, restart the app: a running app keeps the old key.
 - If the limit resets (for example monthly), the runway ignores the refill and can look too short.
+- A run's cost includes everything that used the key between Start and Stop, also other apps.
 
 ## Design log (newest first)
 
+- **2026-12-23:** `runs.py` measures the cost of one run from the all-time total before and after. The open run is kept in a file, so a page reload does not lose it. Buttons follow in the next step.
 - **2026-12-23:** `snapshot.py` saves a snapshot whenever a terminal opens, so daily spending is known without opening the page.
 - **2026-12-23:** fixes from the second review: average label no longer cut off, a used-up limit and a $0 limit are shown correctly.
 - **2026-12-23:** new colours: neutral dark background and one accent per number, because the all-green look was tiring.

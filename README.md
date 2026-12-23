@@ -77,7 +77,8 @@ Already have them? Go straight to [the app](#get-and-start-the-app).
    ```
    uv run streamlit run app.py
    ```
-4. Open http://localhost:8501. To stop the app, press `Ctrl+C` in the terminal.
+4. The page opens in your browser. If it doesn't, open the link shown in the terminal. It starts with `localhost`, which means your own computer: only you can see the page, and only while the app is running.
+5. To stop the app, press `Ctrl+C` in the terminal.
 
 Then open "course dates" on the page and pick your first and last day, so that it can compare your spending with the time.
 
@@ -216,7 +217,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 
 ```
 cd openrouter_usage
-uv run streamlit run app.py        # http://localhost:8501
+uv run streamlit run app.py        # start the page
 uv run python snapshot.py         # save one snapshot by hand
 uv run pytest                      # tests
 uv run ruff format                 # set the layout of the code (PEP 8)

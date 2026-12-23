@@ -3,6 +3,7 @@
 Pure functions: numbers in, SVG text out. No API calls, no Streamlit.
 """
 import math
+from datetime import timedelta
 
 # Every colour of the page lives here. Text stays neutral; colour marks what a number is.
 THEME = {
@@ -38,6 +39,11 @@ def format_money(amount):
     if 0 < amount < 0.01:
         return f"${amount:.4f}"
     return f"${amount:,.2f}"
+
+
+def format_duration(duration):
+    """Turn a timedelta into text without fractions of a second, e.g. "0:05:12"."""
+    return str(timedelta(seconds=int(duration.total_seconds())))
 
 
 def gauge_svg(used_share, limit, level):

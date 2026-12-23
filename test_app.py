@@ -1,4 +1,6 @@
 """Run with:  uv run pytest   (draws the page with a fake OpenRouter, no network)"""
+from datetime import datetime, timezone
+
 import pytest
 import requests
 import streamlit as st
@@ -21,10 +23,11 @@ def page(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "load_snapshots", lambda: ([], 0))
     monkeypatch.setattr(api, "save_snapshot", lambda info, now: None)
     # Same functions, but writing to a temporary folder instead of data/
-    open_, start, finish = runs.open_run, runs.start_run, runs.finish_run
+    open_, start, finish, load = runs.open_run, runs.start_run, runs.finish_run, runs.load_runs
     monkeypatch.setattr(runs, "open_run", lambda folder=tmp_path: open_(folder))
     monkeypatch.setattr(runs, "start_run", lambda name, usage, now: start(name, usage, now, tmp_path))
     monkeypatch.setattr(runs, "finish_run", lambda usage, now: finish(usage, now, tmp_path))
+    monkeypatch.setattr(runs, "load_runs", lambda: load(tmp_path))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -94,3 +97,25 @@ def test_network_error_on_stop_keeps_the_run_open(page, monkeypatch):
     page.button(key="stop_run").click().run()
     assert runs.open_run() is not None
     assert all("fake-key" not in e.value for e in page.error)
+
+
+def test_finished_run_appears_in_the_list(page):
+    page.run()
+    assert "Past runs" not in page_text(page)   # no empty table
+    page.text_input(key="run_name").input("<i>quiz</i>")
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+    assert not page.exception
+    assert "Past runs" in page_text(page)
+    assert "<td>&lt;i&gt;quiz&lt;/i&gt;</td>" in page_text(page)
+
+
+def test_list_shows_only_the_newest_runs(page, monkeypatch):
+    start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+    past = [runs.Run(f"run {n}", start, start, 0.001) for n in range(12, 0, -1)]   # 12 is newest
+    monkeypatch.setattr(runs, "load_runs", lambda: (past, 1))
+    page.run()
+    text = page_text(page)
+    assert "<td>run 12</td>" in text and "<td>run 3</td>" in text
+    assert "<td>run 2</td>" not in text
+    assert "runs.csv" in page.warning[0].value   # the damaged line is reported

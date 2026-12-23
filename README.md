@@ -56,6 +56,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `finish_run(usage, now)` | total $, UTC time | `Run(name, started, finished, cost)`, also logged; `ValueError` if none is open or the total went down | call the API |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
+| `format_duration(duration)` | a timedelta | text such as `0:05:12` | show fractions of a second |
 
 ## Run
 
@@ -113,6 +114,7 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 ## Design log (newest first)
 
+- **2026-12-23:** table of the last 10 runs. Older ones stay in `data/runs.csv`.
 - **2026-12-23:** Start and Stop buttons. Both ask OpenRouter again instead of using the cached total, and an open run shows its cost so far.
 - **2026-12-23:** `runs.py` measures the cost of one run from the all-time total before and after. The open run is kept in a file, so a page reload does not lose it.
 - **2026-12-23:** `snapshot.py` saves a snapshot whenever a terminal opens, so daily spending is known without opening the page.

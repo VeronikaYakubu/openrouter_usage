@@ -1,7 +1,7 @@
 """Run with:  uv run pytest   (tests the money text and the chart, no network needed)"""
-from datetime import date
+from datetime import date, timedelta
 
-from charts import TOP_ROOM, bars_svg, format_money
+from charts import TOP_ROOM, bars_svg, format_duration, format_money
 from usage_api import DaySpend
 
 
@@ -26,3 +26,7 @@ def test_average_label_stays_inside_the_picture():
     svg = bars_svg([DaySpend(date(2026, 12, 16), 0.1, False)], avg=0.5)
     assert 'y="-5.0"' in svg
     assert f'viewBox="0 {-TOP_ROOM} ' in svg and TOP_ROOM >= 5 + 11   # offset + font size
+
+
+def test_duration_has_no_fractions():
+    assert format_duration(timedelta(minutes=5, seconds=12.7)) == "0:05:12"

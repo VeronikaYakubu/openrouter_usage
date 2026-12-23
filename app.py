@@ -1,6 +1,6 @@
 """Interface: the Streamlit page. Run with:  uv run streamlit run app.py"""
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from html import escape
 
 import requests
@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 import runs
 import usage_api as api
-from charts import COLORS, THEME, bars_svg, format_money, gauge_svg
+from charts import COLORS, THEME, bars_svg, format_duration, format_money, gauge_svg
 
 load_dotenv()
 st.set_page_config(page_title="OpenRouter usage", page_icon="▮", layout="centered")
@@ -27,11 +27,16 @@ header[data-testid="stHeader"] { background:transparent; }
 .val { font-size:24px; font-weight:700; margin-top:4px; }
 .note { background:var(--card); border-left:4px solid var(--level); border-radius:8px; padding:12px 16px; font-size:14px; }
 .note b { color:var(--level); }
+.runs { width:100%; border-collapse:collapse; margin-top:8px; font-size:14px; }
+.runs th, .runs td { border:0; border-top:1px solid var(--border); padding:6px 8px 6px 0; text-align:left; }
+.runs th { color:var(--muted); font-size:12px; font-weight:400; border-top:0; }
+.runs .num { text-align:right; }
 </style>
 """
 
 LIVE_SECONDS = 60    # how often the open page refreshes itself
 CACHE_SECONDS = 55   # a bit shorter, so each refresh finds the old answer expired
+RUNS_SHOWN = 10      # older runs stay in data/runs.csv
 
 
 @st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
@@ -65,8 +70,7 @@ def handle_run_click(key, starting):
             message = None   # the running card says enough
         else:
             run = runs.finish_run(usage, asked_at)
-            whole_seconds = timedelta(seconds=int(run.duration.total_seconds()))
-            message = "success", f"Run finished: {format_money(run.cost)} in {whole_seconds} (h:mm:ss)."
+            message = "success", f"Run finished: {format_money(run.cost)} in {format_duration(run.duration)} (h:mm:ss)."
     except requests.RequestException as err:
         # Must come before ValueError: some requests errors are both, and their text can contain the key.
         message = "error", f"Could not read the total ({type(err).__name__}). Nothing changed, try again."
@@ -94,6 +98,27 @@ def run_section(key, usage):
     if message:
         kind, text = message
         (st.success if kind == "success" else st.error)(text)
+
+
+def past_runs_section():
+    """Draw the newest RUNS_SHOWN finished runs as a table; nothing if there are none."""
+    past, skipped = runs.load_runs()
+    if skipped:
+        st.warning(f"Skipped {skipped} damaged line(s) in data/runs.csv.")
+    if not past:
+        return
+    # One table row per run. escape: the name is typed text and must not become HTML.
+    rows = "".join(
+        f"<tr><td>{escape(run.name)}</td><td>{run.started.astimezone():%d %b, %H:%M}</td>"
+        f'<td class="num">{format_duration(run.duration)}</td><td class="num">{format_money(run.cost)}</td></tr>'
+        for run in past[:RUNS_SHOWN]
+    )
+    st.markdown(
+        f'<div class="card"><div class="lab">Past runs, newest first (last {RUNS_SHOWN})</div>'
+        '<table class="runs"><tr><th>Run</th><th>Started</th><th class="num">Time (h:mm:ss)</th>'
+        f'<th class="num">Cost</th></tr>{rows}</table></div>',
+        unsafe_allow_html=True,
+    )
 
 
 # A fragment is a part of the page that Streamlit can rerun alone, here on a timer.
@@ -174,6 +199,7 @@ def main():
         b.markdown(card("This month", format_money(info.get('usage_monthly')), THEME["month"]), unsafe_allow_html=True)
 
     run_section(key, usage)
+    past_runs_section()
 
     st.markdown(
         '<div class="card"><div class="lab" style="margin-bottom:10px">'

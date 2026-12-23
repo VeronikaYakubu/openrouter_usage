@@ -152,3 +152,7 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 - **2026-12-23:** live update every 60 s (Streamlit fragment); a snapshot is saved only on change or a new UTC day.
 - **2026-12-23:** amounts under one cent show 4 decimals (they were rounded to $0.00), and a new "Used in total" card shows all-time usage.
 - **2026-12-16:** first version: OpenRouter `/key`, CSV snapshot log, gauge + daily bars + runway, terminal theme (look B).
+
+## License
+
+MIT, see [LICENSE](LICENSE): use, change and share it, but keep the copyright notice.

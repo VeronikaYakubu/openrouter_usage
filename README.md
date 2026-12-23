@@ -81,6 +81,28 @@ Already have them? Go straight to [the app](#get-and-start-the-app).
 
 Then open "course dates" on the page and pick your first and last day, so that it can compare your spending with the time.
 
+<details>
+<summary><b>Windows blocks the app?</b> (error 4551, "application control policy")</summary>
+
+Smart App Control, a protection in Windows 11, blocks programs without a signature. The Python that uv downloads has none, but the one from python.org does. You don't need to switch the protection off.
+
+Run these in PowerShell, in the project folder:
+
+1. Install the signed Python. If `py` is not found, get the Python install manager from [python.org](https://www.python.org/downloads/) first:
+   ```
+   py install 3.14
+   ```
+2. Build the project's environment again with it. Your `.env` stays as it is:
+   ```
+   uv venv --clear --no-managed-python --python 3.14
+   ```
+3. Start the page. Use this command from now on:
+   ```
+   uv run --no-managed-python python -m streamlit run app.py
+   ```
+
+</details>
+
 ## Privacy
 
 - **Your key** stays in `.env`, which Git ignores. It is sent only to OpenRouter.
@@ -256,6 +278,7 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 <details>
 <summary>Show all changes</summary>
 
+- **2026-12-23:** first try on a real Windows 11 computer. Smart App Control blocked uv's Python, so the quick start explains how to use the signed one.
 - **2026-12-23:** code formatted to PEP 8 with `ruff` (79 characters per line, 72 for comments).
 - **2026-12-23:** JetBrains Mono for the whole page. The font files are in the project, so opening the page contacts no font service.
 - **2026-12-23:** new start of the README with pictures (sample data), and no personal details in examples and tests.

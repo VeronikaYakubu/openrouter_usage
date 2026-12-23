@@ -4,6 +4,7 @@ import requests
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+import runs
 import usage_api as api
 
 INFO = {"label": "test", "usage": 0.0042195, "usage_daily": 0, "usage_weekly": 0.0003,
@@ -11,14 +12,19 @@ INFO = {"label": "test", "usage": 0.0042195, "usage_daily": 0, "usage_weekly": 0
 
 
 @pytest.fixture
-def page(monkeypatch):
-    """The page with a fake key, a fake API answer and no access to the real log."""
+def page(monkeypatch, tmp_path):
+    """The page with a fake key, a fake API answer and no access to the real logs."""
     st.cache_data.clear()
     monkeypatch.setenv("OPENROUTER_API_KEY", "fake-key")
     monkeypatch.setenv("BATCH_END", "2027-03-05")
     monkeypatch.setattr(api, "get_key_info", lambda key: INFO)
     monkeypatch.setattr(api, "load_snapshots", lambda: ([], 0))
     monkeypatch.setattr(api, "save_snapshot", lambda info, now: None)
+    # Same functions, but writing to a temporary folder instead of data/
+    open_, start, finish = runs.open_run, runs.start_run, runs.finish_run
+    monkeypatch.setattr(runs, "open_run", lambda folder=tmp_path: open_(folder))
+    monkeypatch.setattr(runs, "start_run", lambda name, usage, now: start(name, usage, now, tmp_path))
+    monkeypatch.setattr(runs, "finish_run", lambda usage, now: finish(usage, now, tmp_path))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -62,3 +68,29 @@ def test_zero_limit_is_shown_as_a_limit(page, monkeypatch):
     page.run()
     assert not page.exception
     assert "none set" not in page_text(page)
+
+
+def test_start_and_stop_show_the_cost(page, monkeypatch):
+    page.run()
+    page.text_input(key="run_name").input("<b>quiz</b>")
+    page.button(key="start_run").click().run()
+    assert not page.exception
+    assert "&lt;b&gt;quiz&lt;/b&gt;" in page_text(page)   # typed HTML is shown as text
+    # The total grows during the run. Stop must ask again, not use the cached answer.
+    monkeypatch.setattr(api, "get_key_info", lambda key: INFO | {"usage": INFO["usage"] + 0.0031})
+    page.button(key="stop_run").click().run()
+    assert not page.exception
+    assert "$0.0031" in page.success[0].value
+    assert page.button(key="start_run")   # ready for the next run
+
+
+def test_network_error_on_stop_keeps_the_run_open(page, monkeypatch):
+    page.run()
+    page.button(key="start_run").click().run()
+
+    def fail(key):
+        raise requests.exceptions.InvalidHeader(f"Bearer {key}")
+    monkeypatch.setattr(api, "get_key_info", fail)
+    page.button(key="stop_run").click().run()
+    assert runs.open_run() is not None
+    assert all("fake-key" not in e.value for e in page.error)

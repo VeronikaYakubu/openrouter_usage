@@ -1,11 +1,13 @@
 """Interface: the Streamlit page. Run with:  uv run streamlit run app.py"""
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from html import escape
 
 import requests
 import streamlit as st
 from dotenv import load_dotenv
 
+import runs
 import usage_api as api
 from charts import COLORS, THEME, bars_svg, format_money, gauge_svg
 
@@ -44,6 +46,54 @@ def card(label, value, color=None):
     """HTML for one number card. color draws a stripe on the left edge; the text stays neutral."""
     style = f' style="border-left:4px solid {color}"' if color else ""
     return f'<div class="card"{style}><div class="lab">{label}</div><div class="val">{value}</div></div>'
+
+
+def handle_run_click(key, starting):
+    """Start or stop a run. Streamlit calls this before it redraws the page.
+
+    In: the API key; starting=True for Start, False for Stop.
+    Out: nothing; the result text goes to st.session_state["run_message"].
+    Does NOT draw anything.
+    """
+    # The cached total can be 55 s old, which would give a wrong cost: always ask again.
+    fetch.clear()
+    try:
+        info, asked_at = fetch(key)
+        usage = info.get("usage", 0) or 0
+        if starting:
+            runs.start_run(st.session_state.get("run_name", ""), usage, asked_at)
+            message = None   # the running card says enough
+        else:
+            run = runs.finish_run(usage, asked_at)
+            whole_seconds = timedelta(seconds=int(run.duration.total_seconds()))
+            message = "success", f"Run finished: {format_money(run.cost)} in {whole_seconds} (h:mm:ss)."
+    except requests.RequestException as err:
+        # Must come before ValueError: some requests errors are both, and their text can contain the key.
+        message = "error", f"Could not read the total ({type(err).__name__}). Nothing changed, try again."
+    except ValueError as err:   # our own messages from runs.py
+        message = "error", str(err)
+    st.session_state["run_message"] = message
+
+
+def run_section(key, usage):
+    """Draw Start (with a name field) or, while a run is open, its cost so far and Stop."""
+    run = runs.open_run()
+    if run is None:
+        field, button = st.columns([3, 1], vertical_alignment="bottom")
+        field.text_input("What did this run cost?", key="run_name", placeholder="e.g. interview app, 5 questions")
+        button.button("▶ start run", key="start_run", on_click=handle_run_click, args=(key, True))
+    else:
+        so_far = format_money(max(usage - run["usage"], 0))
+        # escape: the name is typed text, so a "<" in it must not become HTML
+        label = f'Running since {run["started"].astimezone():%H:%M}: {escape(run["name"])}'
+        st.markdown(card(label, f"{so_far} so far", THEME["total"]), unsafe_allow_html=True)
+        st.button("■ stop run", key="stop_run", on_click=handle_run_click, args=(key, False))
+        st.caption("OpenRouter may count a call late. Press refresh until the amount stops growing, then stop.")
+
+    message = st.session_state.get("run_message")
+    if message:
+        kind, text = message
+        (st.success if kind == "success" else st.error)(text)
 
 
 # A fragment is a part of the page that Streamlit can rerun alone, here on a timer.
@@ -122,6 +172,8 @@ def main():
         b.markdown(card("Today", format_money(info.get('usage_daily')), THEME["day"]), unsafe_allow_html=True)
         a.markdown(card("This week", format_money(info.get('usage_weekly')), THEME["week"]), unsafe_allow_html=True)
         b.markdown(card("This month", format_money(info.get('usage_monthly')), THEME["month"]), unsafe_allow_html=True)
+
+    run_section(key, usage)
 
     st.markdown(
         '<div class="card"><div class="lab" style="margin-bottom:10px">'

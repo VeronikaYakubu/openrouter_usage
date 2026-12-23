@@ -28,7 +28,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `charts.py` | Gauge and bar chart as SVG |
 | `app.py` | The Streamlit page |
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
-| `runs.py` | Measures what one run cost: total at Stop minus total at Start (not on the page yet) |
+| `runs.py` | Measures what one run cost: total at Stop minus total at Start |
 | `test_usage_api.py` | Tests for the maths (no network) |
 | `test_charts.py` | Tests for the money text and the chart (no network) |
 | `test_app.py` | Tests of the page with a fake OpenRouter answer (no network) |
@@ -109,10 +109,12 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 - After changing `.env`, restart the app: a running app keeps the old key.
 - If the limit resets (for example monthly), the runway ignores the refill and can look too short.
 - A run's cost includes everything that used the key between Start and Stop, also other apps.
+- OpenRouter may count a call late (delay not measured yet). Stopping too early gives a cost that is too low.
 
 ## Design log (newest first)
 
-- **2026-12-23:** `runs.py` measures the cost of one run from the all-time total before and after. The open run is kept in a file, so a page reload does not lose it. Buttons follow in the next step.
+- **2026-12-23:** Start and Stop buttons. Both ask OpenRouter again instead of using the cached total, and an open run shows its cost so far.
+- **2026-12-23:** `runs.py` measures the cost of one run from the all-time total before and after. The open run is kept in a file, so a page reload does not lose it.
 - **2026-12-23:** `snapshot.py` saves a snapshot whenever a terminal opens, so daily spending is known without opening the page.
 - **2026-12-23:** fixes from the second review: average label no longer cut off, a used-up limit and a $0 limit are shown correctly.
 - **2026-12-23:** new colours: neutral dark background and one accent per number, because the all-green look was tiring.

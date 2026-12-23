@@ -64,26 +64,33 @@ def should_save(info, snapshots, now):
 
     In: the API answer, the rows from load_snapshots, the time of the answer (UTC).
     Out: True for the first row, a new UTC day, or a changed usage number.
+    False for an answer without a total, or one older than the last row.
     Does NOT save anything, and does not look at the limit.
     """
+    if info.get("usage") is None:   # logging it as $0 would look like a huge jump next time
+        return False
     if not snapshots:
         return True
     last = snapshots[-1]
+    # The page may hold an older (cached) answer than the one snapshot.py just logged.
+    if now <= last["time"]:
+        return False
     # A new day is saved even at $0, so the chart shows "nothing spent", not "unknown".
     if last["time"].date() != now.date():
         return True
     return any((info.get(field, 0) or 0) != last[field] for field in ("usage", "usage_daily"))
 
 
-def load_snapshots(path=SNAPSHOT_FILE):
+def load_snapshots(path=SNAPSHOT_FILE, now=None):
     """Read the CSV log.
 
-    In: the path of the log.
-    Out: (rows with real types, number of damaged lines that were skipped).
+    In: the path of the log; now (UTC) is only passed in by tests.
+    Out: (rows with real types, number of damaged or future-dated lines skipped).
     Does NOT repair or change the file.
     """
     if not path.exists():
         return [], 0
+    now = now or datetime.now(timezone.utc)
     rows, skipped = [], 0
     with path.open(newline="") as f:
         # Naming the columns here means a missing or repeated header can't break reading.
@@ -91,8 +98,16 @@ def load_snapshots(path=SNAPSHOT_FILE):
             if row["timestamp_utc"] == "timestamp_utc":   # the header line itself
                 continue
             try:
+                time = datetime.fromisoformat(row["timestamp_utc"])
+                if time.tzinfo is None:   # typed by hand without +00:00; the column is UTC
+                    time = time.replace(tzinfo=timezone.utc)
+                # should_save refuses answers older than the last row, so one row from the
+                # future (wrong clock, typing mistake) would silently stop all saving.
+                if time > now:
+                    skipped += 1
+                    continue
                 rows.append({
-                    "time": datetime.fromisoformat(row["timestamp_utc"]),
+                    "time": time,
                     "usage": float(row["usage"]),
                     "usage_daily": float(row["usage_daily"]),
                 })

@@ -64,7 +64,9 @@ def handle_run_click(key, starting):
     fetch.clear()
     try:
         info, asked_at = fetch(key)
-        usage = info.get("usage", 0) or 0
+        usage = info.get("usage")
+        if usage is None:   # counting it as $0 would give a wildly wrong cost
+            raise ValueError("OpenRouter sent no total. Nothing changed, try again.")
         if starting:
             runs.start_run(st.session_state.get("run_name", ""), usage, asked_at)
             message = None   # the running card says enough
@@ -72,9 +74,11 @@ def handle_run_click(key, starting):
             run = runs.finish_run(usage, asked_at)
             message = "success", f"Run finished: {format_money(run.cost)} in {format_duration(run.duration)} (h:mm:ss)."
     except requests.RequestException as err:
-        # Must come before ValueError: some requests errors are both, and their text can contain the key.
+        # Must come first: requests errors can also be ValueError or OSError, and their text can contain the key.
         message = "error", f"Could not read the total ({type(err).__name__}). Nothing changed, try again."
-    except ValueError as err:   # our own messages from runs.py
+    except OSError as err:   # full disk, or the file is open in another program
+        message = "error", f"Could not write the run files ({type(err).__name__}). Check the data folder, then try again."
+    except ValueError as err:   # our own messages
         message = "error", str(err)
     st.session_state["run_message"] = message
 
@@ -150,7 +154,7 @@ def main():
         api.save_snapshot(info, now=fetched_at)
         snapshots, skipped = api.load_snapshots()
     if skipped:
-        st.warning(f"Skipped {skipped} damaged line(s) in data/snapshots.csv.")
+        st.warning(f"Skipped {skipped} damaged or future-dated line(s) in data/snapshots.csv.")
 
     usage = info.get("usage", 0) or 0
     limit = info.get("limit")

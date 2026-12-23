@@ -18,7 +18,7 @@ def use_fakes(monkeypatch, path, answer):
 def test_same_answer_is_saved_only_once(tmp_path, monkeypatch):
     use_fakes(monkeypatch, tmp_path / "s.csv", lambda key: INFO)
     # A fixed clock, so the test can't fail when it runs across midnight UTC.
-    fixed = snapshot.datetime(2026, 12, 23, 12, tzinfo=snapshot.timezone.utc)
+    fixed = snapshot.datetime(2026, 12, 16, 12, tzinfo=snapshot.timezone.utc)
     monkeypatch.setattr(snapshot, "datetime", type("Clock", (), {"now": staticmethod(lambda tz=None: fixed)}))
     assert snapshot.take_snapshot("fake-key") == "Saved a snapshot."
     assert snapshot.take_snapshot("fake-key") == "Nothing new."

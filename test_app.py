@@ -27,7 +27,7 @@ def page(monkeypatch, tmp_path):
     monkeypatch.setattr(runs, "open_run", lambda folder=tmp_path: open_(folder))
     monkeypatch.setattr(runs, "start_run", lambda name, usage, now: start(name, usage, now, tmp_path))
     monkeypatch.setattr(runs, "finish_run", lambda usage, now: finish(usage, now, tmp_path))
-    monkeypatch.setattr(runs, "load_runs", lambda: load(tmp_path))
+    monkeypatch.setattr(runs, "load_runs", lambda folder=tmp_path: load(folder))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -119,3 +119,25 @@ def test_list_shows_only_the_newest_runs(page, monkeypatch):
     assert "<td>run 12</td>" in text and "<td>run 3</td>" in text
     assert "<td>run 2</td>" not in text
     assert "runs.csv" in page.warning[0].value   # the damaged line is reported
+
+
+def test_answer_without_a_total_changes_nothing(page, monkeypatch):
+    page.run()
+    page.button(key="start_run").click().run()
+    monkeypatch.setattr(api, "get_key_info", lambda key: INFO | {"usage": None})
+    page.button(key="stop_run").click().run()
+    assert not page.exception
+    assert "no total" in page.error[0].value
+    assert runs.open_run()["usage"] == INFO["usage"]
+
+
+def test_unwritable_file_gives_a_message_not_a_crash(page, monkeypatch):
+    page.run()
+    page.button(key="start_run").click().run()
+
+    def locked(usage, now):
+        raise PermissionError("runs.csv")
+    monkeypatch.setattr(runs, "finish_run", locked)
+    page.button(key="stop_run").click().run()
+    assert not page.exception
+    assert "PermissionError" in page.error[0].value

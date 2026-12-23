@@ -112,3 +112,27 @@ def test_used_up_limit_means_zero_days_not_negative():
 
 def test_zero_limit_counts_as_fully_used():
     assert api.share_used({"usage": 0, "limit": 0, "limit_remaining": 0}) == 1.0
+
+
+def test_should_save_refuses_older_and_empty_answers():
+    after_midnight = datetime(2026, 12, 17, 0, 0, 5, tzinfo=timezone.utc)
+    log = [{"time": after_midnight, "usage": 2.0, "usage_daily": 0.0}]
+    cached = datetime(2026, 12, 16, 23, 59, 30, tzinfo=timezone.utc)
+    assert not api.should_save({"usage": 1.0, "usage_daily": 1.0}, log, cached)
+    assert not api.should_save({"usage": None}, [], cached)
+
+
+def test_time_without_zone_is_read_as_utc(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("2026-12-17T23:59:00,1.0,0.5,10\n")   # a row typed by hand
+    rows, skipped = api.load_snapshots(path)
+    assert rows[0]["time"] == datetime(2026, 12, 17, 23, 59, tzinfo=timezone.utc) and skipped == 0
+
+
+def test_future_row_is_skipped_so_saving_goes_on(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("2026-12-16T09:00:00+00:00,1.0,0.5,10\n2062-12-16T09:00:00+00:00,1.0,0.5,10\n")
+    now = datetime(2026, 12, 16, 10, tzinfo=timezone.utc)
+    rows, skipped = api.load_snapshots(path, now=now)
+    assert len(rows) == 1 and skipped == 1
+    assert api.should_save({"usage": 1.1, "usage_daily": 0.6}, rows, now)

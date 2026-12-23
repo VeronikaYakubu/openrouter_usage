@@ -45,15 +45,17 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | Function | In | Out | Does NOT do |
 |---|---|---|---|
 | `get_key_info(api_key)` | the key | OpenRouter's `data` dict (`usage`, `usage_daily`, `usage_weekly`, `usage_monthly`, `limit`, `limit_remaining`, `label`, ...) | retry, save anything, print |
-| `load_snapshots()` | the CSV log | (rows, number of damaged lines skipped) | repair the file |
+| `load_snapshots()` | the CSV log | (rows, number of damaged or future-dated lines skipped) | repair the file |
 | `daily_spend(snapshots, days=14)` | log rows | list of `DaySpend(day, amount or None, estimated)`, oldest first | know the exact day of spending after several closed days |
 | `share_used(info)` | API answer | share of the current limit (0..1) or None | compare the all-time total with a resetting limit |
-| `should_save(info, snapshots, now)` | API answer, log rows, UTC time | True if the answer adds something new | save anything, look at the limit |
+| `should_save(info, snapshots, now)` | API answer, log rows, UTC time | True if the answer adds something new; False if it has no total or is older than the last row | save anything, look at the limit |
 | `runway(remaining, avg_per_day)` | $ left, $ per day | `(days_left, date)`, `(3650, None)` beyond 10 years, `(0, today)` when used up, or `(None, None)` | guess when there is no limit |
 | `take_snapshot(api_key)` | the key | short text: saved, nothing new or failed | retry, show the key |
 | `start_run(name, usage, now)` | name, total $, UTC time | saves the open run; `ValueError` if one is open | call the API |
 | `open_run()` | the open-run file | dict with name, started, usage, or None | change the file |
 | `finish_run(usage, now)` | total $, UTC time | `Run(name, started, finished, cost)`, also logged; `ValueError` if none is open or the total went down | call the API |
+| `write_in_one_step(path, content)` | path, new content as bytes | the replaced file, never half-written | keep the old content |
+| `append_run(run, path)` | a `Run`, the log | the log with one more row | change the old rows |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
 | `format_duration(duration)` | a timedelta | text such as `0:05:12` | show fractions of a second |
@@ -114,6 +116,7 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 ## Design log (newest first)
 
+- **2026-12-23:** fixes from the third review: run files are replaced in one step (never half-written), a run is never logged twice, an answer without a total is refused, an old cached answer is not logged after a newer one, and rows dated in the future are skipped with a warning.
 - **2026-12-23:** table of the last 10 runs. Older ones stay in `data/runs.csv`.
 - **2026-12-23:** Start and Stop buttons. Both ask OpenRouter again instead of using the cached total, and an open run shows its cost so far.
 - **2026-12-23:** `runs.py` measures the cost of one run from the all-time total before and after. The open run is kept in a file, so a page reload does not lose it.

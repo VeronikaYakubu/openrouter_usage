@@ -10,7 +10,7 @@ New features, fixes and better explanations are all welcome. Small changes are t
 
 ## Step by step
 
-1. **Pick something.** Look at "Ideas for later" in the [README](README.md) or bring your own idea. Open an issue first, so that two people don't build the same thing.
+1. **Pick something.** Look at [IDEAS.md](IDEAS.md) or bring your own idea. Open an issue first, so that two people don't build the same thing.
 2. **Get your own copy.** Press "Fork" on GitHub, then follow the quick start in the README with the address of your fork.
 3. **Make a branch**, named after your change:
    ```

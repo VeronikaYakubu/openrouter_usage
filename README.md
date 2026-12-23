@@ -29,7 +29,7 @@ You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which 
 
 **Never share your key**, and never put it in a commit, an issue or a screenshot.
 
-**Want to add something?** See [CONTRIBUTING.md](CONTRIBUTING.md).
+**Want to add something?** Pick one of the [ideas](IDEAS.md), or bring your own, and see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Design
 
@@ -165,16 +165,9 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 - A run's cost includes everything that used the key between Start and Stop, also other apps.
 - OpenRouter may count a call late (delay not measured yet). Stopping too early gives a cost that is too low.
 
-## Ideas for later
-
-Optional features that nobody is working on yet. Pick one if you like it.
-
-- **Undo for deleted runs:** deleting is final today. Before each deletion, copy `data/runs.csv` to a backup file, and add a "restore" button. Restoring should add the missing runs back, so that runs finished after the deletion are not lost.
-- **Average cost per run name:** several runs with the same name could be summarised as one line: how many runs, and the average cost. That makes it easy to compare models or prompts.
-
 ## Design log (newest first)
 
-- **2026-12-23:** `CONTRIBUTING.md` and automatic tests on three systems.
+- **2026-12-23:** `CONTRIBUTING.md`, `IDEAS.md` and automatic tests on three systems.
 - **2026-12-23:** budget pace (money used compared with course time) and a "Top-up needed soon" flag. The course dates are picked on the page, so every batch can use its own; `BATCH_END` in `.env` is no longer used.
 - **2026-12-23:** a finished run can be renamed under "manage runs".
 - **2026-12-23:** finished runs can be deleted under "manage runs", with a confirmation.

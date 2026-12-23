@@ -47,14 +47,14 @@ def test_status_levels():
 
 def test_snapshot_round_trip(tmp_path):
     path = tmp_path / "s.csv"
-    api.save_snapshot({"usage": 6.42, "usage_daily": 0.31, "limit": 25}, path=path)
-    rows, skipped = api.load_snapshots(path)
+    api.save_snapshot({"usage": 6.42, "usage_daily": 0.31, "limit": 25}, key_id="k_aaaaaaaa", path=path)
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path)
     assert skipped == 0
     assert rows[0]["usage"] == 6.42 and rows[0]["usage_daily"] == 0.31
 
 
 def test_should_save_only_when_something_changed():
-    log = [{"time": datetime(2026, 12, 16, 9, tzinfo=timezone.utc), "usage": 1.0, "usage_daily": 0.2}]
+    log = [{"time": datetime(2026, 12, 16, 9, tzinfo=timezone.utc), "usage": 1.0, "usage_daily": 0.2, "key_id": "k_aaaaaaaa"}]
     same = {"usage": 1.0, "usage_daily": 0.2}
     later = datetime(2026, 12, 16, 10, tzinfo=timezone.utc)
     next_day = datetime(2026, 12, 17, 0, 1, tzinfo=timezone.utc)
@@ -87,14 +87,14 @@ def test_a_new_key_never_gives_negative_spending():
 def test_damaged_lines_are_skipped_and_counted(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("2026-12-16T09:00:00+00:00,1.0,0.5,10\n2026-12-\n")   # no header, cut-off line
-    rows, skipped = api.load_snapshots(path)
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path)
     assert len(rows) == 1 and skipped == 1
 
 
 def test_empty_file_gets_a_header(tmp_path):
     path = tmp_path / "s.csv"
     path.touch()
-    api.save_snapshot({"usage": 1}, path=path)
+    api.save_snapshot({"usage": 1}, key_id="k_aaaaaaaa", path=path)
     assert path.read_text().startswith("timestamp_utc")
 
 
@@ -116,7 +116,7 @@ def test_zero_limit_counts_as_fully_used():
 
 def test_should_save_refuses_older_and_empty_answers():
     after_midnight = datetime(2026, 12, 17, 0, 0, 5, tzinfo=timezone.utc)
-    log = [{"time": after_midnight, "usage": 2.0, "usage_daily": 0.0}]
+    log = [{"time": after_midnight, "usage": 2.0, "usage_daily": 0.0, "key_id": "k_aaaaaaaa"}]
     cached = datetime(2026, 12, 16, 23, 59, 30, tzinfo=timezone.utc)
     assert not api.should_save({"usage": 1.0, "usage_daily": 1.0}, log, cached)
     assert not api.should_save({"usage": None}, [], cached)
@@ -125,7 +125,7 @@ def test_should_save_refuses_older_and_empty_answers():
 def test_time_without_zone_is_read_as_utc(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("2026-12-17T23:59:00,1.0,0.5,10\n")   # a row typed by hand
-    rows, skipped = api.load_snapshots(path)
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path)
     assert rows[0]["time"] == datetime(2026, 12, 17, 23, 59, tzinfo=timezone.utc) and skipped == 0
 
 
@@ -133,6 +133,61 @@ def test_future_row_is_skipped_so_saving_goes_on(tmp_path):
     path = tmp_path / "s.csv"
     path.write_text("2026-12-16T09:00:00+00:00,1.0,0.5,10\n2062-12-16T09:00:00+00:00,1.0,0.5,10\n")
     now = datetime(2026, 12, 16, 10, tzinfo=timezone.utc)
-    rows, skipped = api.load_snapshots(path, now=now)
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path, now=now)
     assert len(rows) == 1 and skipped == 1
     assert api.should_save({"usage": 1.1, "usage_daily": 0.6}, rows, now)
+
+
+def test_fingerprint_is_stable_and_hides_the_key():
+    code = api.key_fingerprint("first-key")
+    assert code == api.key_fingerprint("first-key") != api.key_fingerprint("second-key")
+    assert len(code) == 10 and code.startswith("k_")
+
+
+def test_each_key_sees_only_its_own_rows(tmp_path):
+    path = tmp_path / "s.csv"
+    for hour, key_id, usage in [(8, "k_aaaaaaaa", 1.0), (9, "k_bbbbbbbb", 8.0), (10, "k_aaaaaaaa", 1.5)]:
+        api.save_snapshot({"usage": usage}, key_id, path=path, now=datetime(2026, 12, 16, hour, tzinfo=timezone.utc))
+    assert [r["usage"] for r in api.load_snapshots("k_aaaaaaaa", path)[0]] == [1.0, 1.5]
+    assert [r["usage"] for r in api.load_snapshots("k_bbbbbbbb", path)[0]] == [8.0]
+    assert api.load_snapshots("k_cccccccc", path) == ([], 0)   # a new key starts empty
+
+
+def test_rows_without_fingerprint_belong_to_the_next_key(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("timestamp_utc,usage,usage_daily,limit\n2026-12-16T08:00:00+00:00,1.0,0.5,10\n")
+    now = datetime(2026, 12, 16, 9, tzinfo=timezone.utc)
+    same = {"usage": 1.0, "usage_daily": 0.5}
+    old_rows, _ = api.load_snapshots("k_aaaaaaaa", path)
+    assert len(old_rows) == 1
+    # Nothing changed, but one row with a fingerprint is needed to claim the old one.
+    assert api.should_save(same, old_rows, now)
+    api.save_snapshot(same, "k_aaaaaaaa", path=path, now=now)
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path)
+    assert len(rows) == 2 and skipped == 0
+    assert not api.should_save(same, rows, now.replace(hour=10))
+    assert api.load_snapshots("k_bbbbbbbb", path) == ([], 0)   # another key can't claim it any more
+
+
+def test_new_row_after_a_missing_line_break_keeps_all_history(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("2026-12-16T08:00:00+00:00,1.0,0.5,10")   # no line break at the end
+    api.save_snapshot({"usage": 1.2}, "k_aaaaaaaa", path=path, now=datetime(2026, 12, 16, 9, tzinfo=timezone.utc))
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path)
+    assert [r["usage"] for r in rows] == [1.0, 1.2] and skipped == 0
+
+
+def test_wrong_fingerprint_is_a_damaged_line_and_hides_nothing(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("2026-12-16T08:00:00+00:00,1.0,0.5,10\n"
+                    "2026-12-16T09:00:00+00:00,1.0,0.5,102026-12-16T10:00:00+00:00,1.2,0.2,10,k_aaaaaaaa\n")
+    rows, skipped = api.load_snapshots("k_aaaaaaaa", path)
+    assert len(rows) == 1 and skipped == 1
+
+
+def test_future_row_still_marks_the_owner_of_older_rows(tmp_path):
+    path = tmp_path / "s.csv"
+    path.write_text("2026-12-16T08:00:00+00:00,1.0,0.5,10\n"
+                    "2062-12-16T09:00:00+00:00,1.0,0.5,10,k_aaaaaaaa\n")
+    assert len(api.load_snapshots("k_aaaaaaaa", path)[0]) == 1
+    assert api.load_snapshots("k_bbbbbbbb", path) == ([], 1)   # not key B's history

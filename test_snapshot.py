@@ -11,8 +11,8 @@ def use_fakes(monkeypatch, path, answer):
     """Replace the API call with `answer` and the real log with a temporary file."""
     load, save = api.load_snapshots, api.save_snapshot   # keep the originals
     monkeypatch.setattr(api, "get_key_info", answer)
-    monkeypatch.setattr(api, "load_snapshots", lambda: load(path))
-    monkeypatch.setattr(api, "save_snapshot", lambda info, now: save(info, path=path, now=now))
+    monkeypatch.setattr(api, "load_snapshots", lambda key_id: load(key_id, path))
+    monkeypatch.setattr(api, "save_snapshot", lambda info, key_id, now: save(info, key_id, path=path, now=now))
 
 
 def test_same_answer_is_saved_only_once(tmp_path, monkeypatch):

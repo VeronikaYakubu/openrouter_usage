@@ -40,6 +40,9 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 
 - **One job per file.** Only `usage_api.py` talks to OpenRouter. `charts.py` only turns numbers into pictures. `app.py` only arranges things on the page.
 - **OpenRouter has no day-by-day history for a key**, so the app keeps its own: while the page is open it checks every 60 s and appends a row to `data/snapshots.csv` when a usage number changed or a new UTC day started. The more often you open it, the better the chart gets. Spending made while the app was closed is found from the all-time total: exact after one closed night, spread evenly and drawn pale (estimated) after several days. Grey ticks are days before the log began.
+- **Several keys, one log.** Each row carries a fingerprint of its key (`k_` and the first 8 characters of a SHA-256 hash, never the key itself), and the page uses only the rows of the current key. Two keys have two unrelated totals, so comparing them would show spending that never happened. Rows from before fingerprints belong to the next key in the log.
+- **Only on your computer.** The page answers only at `localhost` (`.streamlit/config.toml`), so others on the same network cannot open it.
+- **Safe to screenshot.** The page never shows the key, OpenRouter's label (a shortened key) or the fingerprint. Errors show only their type, and a key pasted as a run name is replaced when you leave the field, when it is saved and when it is read (until you leave the field, it is visible). Spending and run names are visible.
 - **Average per day** comes from your log once it covers 3 full days (today is left out, it is unfinished); before that it uses `usage_weekly / days so far this week`, because OpenRouter's week starts on Monday (UTC).
 - **Colours:** all in `THEME` and `COLORS` in `charts.py` (`config.toml` repeats the few Streamlit needs). Violet = total, blue = today and daily bars, magenta = week, orange = month. The limit is teal normally, amber from 80% used, red from 95%; those three are used for nothing else.
 
@@ -53,6 +56,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `.env.example` | Template for your own `.env` |
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
 | `runs.py` | Measures what one run cost: total at Stop minus total at Start |
+| `conftest.py` | Test setup: stops any test from changing the real `data/` folder |
 | `test_usage_api.py` | Tests for the maths (no network) |
 | `test_charts.py` | Tests for the money text and the chart (no network) |
 | `test_app.py` | Tests of the page with a fake OpenRouter answer (no network) |
@@ -69,17 +73,20 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | Function | In | Out | Does NOT do |
 |---|---|---|---|
 | `get_key_info(api_key)` | the key | OpenRouter's `data` dict (`usage`, `usage_daily`, `usage_weekly`, `usage_monthly`, `limit`, `limit_remaining`, `label`, ...) | retry, save anything, print |
-| `load_snapshots()` | the CSV log | (rows, number of damaged or future-dated lines skipped) | repair the file |
+| `key_fingerprint(api_key)` | the key | `k_` and 8 characters, always the same for the same key | reveal the key, check that it works |
+| `load_snapshots(key_id)` | key fingerprint, the CSV log | (rows of this key, number of damaged or future-dated lines skipped) | repair the file |
 | `daily_spend(snapshots, days=14)` | log rows | list of `DaySpend(day, amount or None, estimated)`, oldest first | know the exact day of spending after several closed days |
 | `share_used(info)` | API answer | share of the current limit (0..1) or None | compare the all-time total with a resetting limit |
 | `should_save(info, snapshots, now)` | API answer, log rows, UTC time | True if the answer adds something new; False if it has no total or is older than the last row | save anything, look at the limit |
 | `runway(remaining, avg_per_day)` | $ left, $ per day | `(days_left, date)`, `(3650, None)` beyond 10 years, `(0, today)` when used up, or `(None, None)` | guess when there is no limit |
 | `take_snapshot(api_key)` | the key | short text: saved, nothing new or failed | retry, show the key |
-| `start_run(name, usage, now)` | name, total $, UTC time | saves the open run; `ValueError` if one is open | call the API |
-| `open_run()` | the open-run file | dict with name, started, usage, or None | change the file |
-| `finish_run(usage, now)` | total $, UTC time | `Run(name, started, finished, cost)`, also logged; `ValueError` if none is open or the total went down | call the API |
+| `start_run(name, usage, key_id, now)` | name, total $, key fingerprint, UTC time | saves the open run; `ValueError` if one is open | call the API |
+| `open_run()` | the open-run file | dict with name, started, usage, key_id, or None | change the file |
+| `finish_run(usage, key_id, now)` | total $, key fingerprint, UTC time | `Run(name, started, finished, cost)`, also logged; `ValueError` if none is open, another key is used (the run stays open) or the total went down | call the API |
 | `write_in_one_step(path, content)` | path, new content as bytes | the replaced file, never half-written | keep the old content |
 | `append_run(run, path)` | a `Run`, the log | the log with one more row | change the old rows |
+| `discard_run(run)` | the run shown on the page | True if it was deleted | touch another open run or finished runs |
+| `hide_secrets(text)` | any text | the text with `[hidden key]` in place of keys, shortened keys and fingerprints | recognise very short pieces of a key |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
 | `format_duration(duration)` | a timedelta | text such as `0:05:12` | show fractions of a second |
@@ -140,6 +147,8 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 ## Design log (newest first)
 
+- **2026-12-23:** no key, key label or fingerprint on the page, and the page is reachable only from your own computer.
+- **2026-12-23:** key fingerprint in the snapshot log and the open run, so changing the API key no longer creates false spending.
 - **2026-12-23:** ready to share: quick start, `.env.example`, and no personal setup notes.
 - **2026-12-23:** fixes from the third review: run files are replaced in one step (never half-written), a run is never logged twice, an answer without a total is refused, an old cached answer is not logged after a newer one, and rows dated in the future are skipped with a warning.
 - **2026-12-23:** table of the last 10 runs. Older ones stay in `data/runs.csv`.

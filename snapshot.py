@@ -29,10 +29,11 @@ def take_snapshot(api_key):
     except requests.RequestException as err:
         # Only the error type: the full text of some errors contains the API key.
         return f"Failed: {type(err).__name__}"
-    snapshots, _ = api.load_snapshots()
+    key_id = api.key_fingerprint(api_key)
+    snapshots, _ = api.load_snapshots(key_id)
     if not api.should_save(info, snapshots, asked_at):
         return "Nothing new."
-    api.save_snapshot(info, now=asked_at)
+    api.save_snapshot(info, key_id, now=asked_at)
     return "Saved a snapshot."
 
 

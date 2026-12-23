@@ -68,10 +68,11 @@ def handle_run_click(key, starting):
         if usage is None:   # counting it as $0 would give a wildly wrong cost
             raise ValueError("OpenRouter sent no total. Nothing changed, try again.")
         if starting:
-            runs.start_run(st.session_state.get("run_name", ""), usage, asked_at)
+            runs.start_run(st.session_state.get("run_name", ""), usage, api.key_fingerprint(key), asked_at)
+            st.session_state["run_name"] = ""   # or the next run would get the same name
             message = None   # the running card says enough
         else:
-            run = runs.finish_run(usage, asked_at)
+            run = runs.finish_run(usage, api.key_fingerprint(key), asked_at)
             message = "success", f"Run finished: {format_money(run.cost)} in {format_duration(run.duration)} (h:mm:ss)."
     except requests.RequestException as err:
         # Must come first: requests errors can also be ValueError or OSError, and their text can contain the key.
@@ -83,20 +84,44 @@ def handle_run_click(key, starting):
     st.session_state["run_message"] = message
 
 
+def hide_pasted_key():
+    """Clean the name field. Streamlit calls this as soon as its text changes."""
+    st.session_state["run_name"] = runs.hide_secrets(st.session_state["run_name"])
+
+
+def handle_discard_click(run):
+    """Drop `run`, the one shown on the page. Streamlit calls this before it redraws the page."""
+    try:
+        deleted = runs.discard_run(run)
+        st.session_state["run_message"] = None if deleted else (
+            "error", "Nothing was deleted: that run is no longer open.")
+    except OSError as err:
+        st.session_state["run_message"] = "error", f"Could not delete the open run ({type(err).__name__})."
+
+
 def run_section(key, usage):
-    """Draw Start (with a name field) or, while a run is open, its cost so far and Stop."""
+    """Draw Start (with a name field) or, while a run is open, its cost so far and Stop.
+
+    If the run belongs to another API key, offers to discard it instead of Stop.
+    """
     run = runs.open_run()
     if run is None:
         field, button = st.columns([3, 1], vertical_alignment="bottom")
-        field.text_input("What did this run cost?", key="run_name", placeholder="e.g. interview app, 5 questions")
+        field.text_input("What did this run cost?", key="run_name", on_change=hide_pasted_key,
+                         placeholder="e.g. interview app, 5 questions")
         button.button("▶ start run", key="start_run", on_click=handle_run_click, args=(key, True))
     else:
-        so_far = format_money(max(usage - run["usage"], 0))
         # escape: the name is typed text, so a "<" in it must not become HTML
         label = f'Running since {run["started"].astimezone():%H:%M}: {escape(run["name"])}'
-        st.markdown(card(label, f"{so_far} so far", THEME["total"]), unsafe_allow_html=True)
-        st.button("■ stop run", key="stop_run", on_click=handle_run_click, args=(key, False))
-        st.caption("OpenRouter may count a call late. Press refresh until the amount stops growing, then stop.")
+        if run["key_id"] in (None, api.key_fingerprint(key)):
+            so_far = f'{format_money(max(usage - run["usage"], 0))} so far'
+            st.markdown(card(label, so_far, THEME["total"]), unsafe_allow_html=True)
+            st.button("■ stop run", key="stop_run", on_click=handle_run_click, args=(key, False))
+            st.caption("OpenRouter may count a call late. Press refresh until the amount stops growing, then stop.")
+        else:
+            st.markdown(card(label, "started with another API key", THEME["total"]), unsafe_allow_html=True)
+            st.button("✕ discard run", key="discard_run", on_click=handle_discard_click, args=(run,))
+            st.caption("To finish this run, put its key back in .env and restart the app. Discard deletes it.")
 
     message = st.session_state.get("run_message")
     if message:
@@ -149,10 +174,11 @@ def main():
 
     # Live refresh would add a row every minute, so save only when something changed.
     # fetched_at (not "now") keeps an answer from just before midnight on its own day.
-    snapshots, skipped = api.load_snapshots()
+    key_id = api.key_fingerprint(key)
+    snapshots, skipped = api.load_snapshots(key_id)
     if api.should_save(info, snapshots, fetched_at):
-        api.save_snapshot(info, now=fetched_at)
-        snapshots, skipped = api.load_snapshots()
+        api.save_snapshot(info, key_id, now=fetched_at)
+        snapshots, skipped = api.load_snapshots(key_id)
     if skipped:
         st.warning(f"Skipped {skipped} damaged or future-dated line(s) in data/snapshots.csv.")
 
@@ -177,7 +203,8 @@ def main():
     st.markdown(
         '<div class="k">API usage · personal monitor</div>'
         '<div class="h1">$ openrouter-usage --watch</div>'
-        f'<div class="sub">Key: {info.get("label", "?")} · updated {fetched_at.astimezone():%d %b %Y, %H:%M:%S} · live, every {LIVE_SECONDS} s</div>',
+        # Never show info["label"]: it contains the first and last characters of the API key.
+        f'<div class="sub">Updated {fetched_at.astimezone():%d %b %Y, %H:%M:%S} · live, every {LIVE_SECONDS} s</div>',
         unsafe_allow_html=True,
     )
 

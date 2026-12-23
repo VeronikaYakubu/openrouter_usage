@@ -5,6 +5,7 @@ No API calls and no Streamlit in here: the caller passes in the total and the ti
 import csv
 import io
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -26,6 +27,30 @@ class Run(NamedTuple):
     def duration(self):
         """Time between Start and Stop, as a timedelta."""
         return self.finished - self.started
+
+
+# What must never appear on the page, even if someone pastes it as a run name.
+SECRET = re.compile(r"""
+      sk-(?:or-v|ant-[a-z]+)\d[\w.…*-]*              # OpenRouter or Anthropic key, even glued to a word
+    | (?<![a-z0-9])sk-(?:or|ant|proj)-[\w.…*-]+      # other forms; not inside words like "task-or-"
+    | (?<![a-z0-9])sk-[\w-]*(?:\.{3}|…)[\w-]*        # any shortened sk- key
+    | (?:AIza|gsk_|ghp_|github_pat_|hf_)[\w-]{16,}   # Google, Groq, GitHub, Hugging Face
+    | [\w-]*(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{20,}[\w-]*   # 20+ letters and digits without a break
+    | [0-9a-f]{3,}(?:\.{3}|…)[0-9a-f]{3,}            # a shortened key without its start
+    | [0-9a-f]{24,}                                  # a long code: a key without its start
+    | (?<![a-z0-9])k_[0-9a-f]{8}                     # our own key fingerprint
+""", re.VERBOSE | re.IGNORECASE)
+
+
+def hide_secrets(text):
+    """Replace everything that looks like an API key, or a part of one.
+
+    In: any text. Out: the same text with "[hidden key]" in those places.
+    Words such as "task-scheduler" stay as they are, but a very long word with a
+    digit in it is hidden too: better one name too many. Does NOT recognise very
+    short pieces of a key.
+    """
+    return SECRET.sub("[hidden key]", text)
 
 
 def write_in_one_step(path, content):
@@ -61,7 +86,7 @@ def append_run(run, path):
 def open_run(data_dir=DATA_DIR):
     """Return the run that was started but not stopped yet.
 
-    Out: a dict with name, started (datetime) and usage ($), or None.
+    Out: a dict with name, started (datetime), usage ($) and key_id, or None.
     A damaged file also gives None: without the starting total there is no cost.
     Does NOT delete or change the file.
     """
@@ -71,18 +96,19 @@ def open_run(data_dir=DATA_DIR):
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         return {
-            "name": saved["name"],
+            "name": hide_secrets(saved["name"]),   # may be older than hide_secrets
             "started": datetime.fromisoformat(saved["started_utc"]),
             "usage": float(saved["usage"]),
+            "key_id": saved.get("key_id"),   # None if started before fingerprints existed
         }
     except (KeyError, TypeError, ValueError):   # broken JSON is a ValueError too
         return None
 
 
-def start_run(name, usage, now, data_dir=DATA_DIR):
+def start_run(name, usage, key_id, now, data_dir=DATA_DIR):
     """Remember the total at the start of a run.
 
-    In: a short name, the all-time total in $, the UTC time.
+    In: a short name, the all-time total in $, the key fingerprint, the UTC time.
     Raises ValueError if a run is already open, so its start is never lost.
     Does NOT call the API.
     """
@@ -90,19 +116,21 @@ def start_run(name, usage, now, data_dir=DATA_DIR):
         raise ValueError("A run is already open. Stop it first.")
     # Saved in a file, not in memory, so a page reload or restart keeps the run.
     text = json.dumps({
-        "name": name.strip() or "unnamed run",
+        "name": hide_secrets(name.strip()) or "unnamed run",
         "started_utc": now.isoformat(timespec="seconds"),
         "usage": usage,
+        "key_id": key_id,
     })
     write_in_one_step(data_dir / OPEN_RUN_FILE, text.encode("utf-8"))
 
 
-def finish_run(usage, now, data_dir=DATA_DIR):
+def finish_run(usage, key_id, now, data_dir=DATA_DIR):
     """Close the open run, add it to the log and return it as a Run.
 
-    In: the all-time total in $ and the UTC time.
-    Raises ValueError if no run is open, or if the total went down (another API
-    key). In the second case the run is dropped, because its cost is unknowable.
+    In: the all-time total in $, the key fingerprint and the UTC time.
+    Raises ValueError if no run is open, if it was started with another API key (the
+    run stays open), or if the total went down (the run is dropped: its cost is
+    unknowable).
     Does NOT call the API, and can't tell apart two apps using the same key.
     """
     start = open_run(data_dir)
@@ -116,17 +144,34 @@ def finish_run(usage, now, data_dir=DATA_DIR):
             (data_dir / OPEN_RUN_FILE).unlink()
             return run
 
+    if start["key_id"] not in (None, key_id):   # two keys have two unrelated totals
+        raise ValueError("This run was started with another API key. Put that key back to finish it, or discard the run.")
+
     # Subtracting decimals leaves tiny noise (0.3 - 0.1 = 0.19999999999999998).
     cost = round(usage - start["usage"], 10)
     if cost < 0:
         (data_dir / OPEN_RUN_FILE).unlink()
-        raise ValueError("The total went down. Was the API key changed during the run?")
+        raise ValueError("The total went down during this run, so its cost is unknown. The run was dropped.")
 
     run = Run(start["name"], start["started"], now, cost)
     append_run(run, data_dir / RUNS_FILE)
     # Last, so a crash while writing the row doesn't lose the run.
     (data_dir / OPEN_RUN_FILE).unlink()
     return run
+
+
+
+
+def discard_run(run, data_dir=DATA_DIR):
+    """Delete the open run without logging it, but only if it is still `run`.
+
+    In: the run as open_run returned it. Out: True if it was deleted.
+    Another browser tab may have started a new run since; that one is NOT touched.
+    """
+    if run is None or open_run(data_dir) != run:
+        return False
+    (data_dir / OPEN_RUN_FILE).unlink()
+    return True
 
 
 def load_runs(data_dir=DATA_DIR):
@@ -145,7 +190,7 @@ def load_runs(data_dir=DATA_DIR):
             if row["started_utc"] == "started_utc":   # the header line itself
                 continue
             try:
-                runs.append(Run(row["name"], datetime.fromisoformat(row["started_utc"]),
+                runs.append(Run(hide_secrets(row["name"]), datetime.fromisoformat(row["started_utc"]),
                                 datetime.fromisoformat(row["finished_utc"]), float(row["cost"])))
             except (TypeError, ValueError):
                 skipped += 1

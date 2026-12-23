@@ -4,7 +4,9 @@ No Streamlit in here, so this file can also be used from a terminal script
 or from another project.
 """
 import csv
+import hashlib
 import os
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -13,7 +15,7 @@ import requests
 
 KEY_URL = "https://openrouter.ai/api/v1/key"
 SNAPSHOT_FILE = Path(__file__).parent / "data" / "snapshots.csv"
-SNAPSHOT_FIELDS = ["timestamp_utc", "usage", "usage_daily", "limit"]
+SNAPSHOT_FIELDS = ["timestamp_utc", "usage", "usage_daily", "limit", "key_id"]   # key_id: see key_fingerprint
 
 AMBER_AT = 0.80   # share of the limit used
 RED_AT = 0.95
@@ -42,12 +44,26 @@ def get_key_info(api_key, timeout=10):
     return response.json()["data"]
 
 
-def save_snapshot(info, path=SNAPSHOT_FILE, now=None):
-    """Append one row (time, usage, usage_daily, limit) to the CSV log."""
+def key_fingerprint(api_key):
+    """Return a short code that tells keys apart without revealing them.
+
+    In: the API key. Out: "k_" and 8 characters, always the same for the same key.
+    The "k_" (for "key") keeps Excel from reading a code like 01234567 as a number.
+    A hash can't be turned back into the key, so this is safe to write to the log.
+    Does NOT check whether the key is valid.
+    """
+    return "k_" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:8]
+
+
+def save_snapshot(info, key_id, path=SNAPSHOT_FILE, now=None):
+    """Append one row (time, usage, usage_daily, limit, key_id) to the CSV log."""
     now = now or datetime.now(timezone.utc)
     path.parent.mkdir(parents=True, exist_ok=True)
     is_new = not path.exists() or path.stat().st_size == 0   # an empty file needs a header too
+    cut_off = not is_new and not path.read_bytes().endswith(b"\n")
     with path.open("a", newline="") as f:
+        if cut_off:   # last line has no line break: do not glue the new row onto it
+            f.write("\n")
         writer = csv.DictWriter(f, fieldnames=SNAPSHOT_FIELDS)
         if is_new:
             writer.writeheader()
@@ -56,6 +72,7 @@ def save_snapshot(info, path=SNAPSHOT_FILE, now=None):
             "usage": info.get("usage", 0) or 0,
             "usage_daily": info.get("usage_daily", 0) or 0,
             "limit": "" if info.get("limit") is None else info["limit"],
+            "key_id": key_id,
         })
 
 
@@ -63,7 +80,8 @@ def should_save(info, snapshots, now):
     """Decide whether this API answer adds anything to the log.
 
     In: the API answer, the rows from load_snapshots, the time of the answer (UTC).
-    Out: True for the first row, a new UTC day, or a changed usage number.
+    Out: True for the first row, a new UTC day, a changed usage number, or if the
+    last row has no key fingerprint yet.
     False for an answer without a total, or one older than the last row.
     Does NOT save anything, and does not look at the limit.
     """
@@ -75,45 +93,63 @@ def should_save(info, snapshots, now):
     # The page may hold an older (cached) answer than the one snapshot.py just logged.
     if now <= last["time"]:
         return False
+    # A row from before fingerprints: save one with a fingerprint, so old rows get an owner.
+    if not last["key_id"]:
+        return True
     # A new day is saved even at $0, so the chart shows "nothing spent", not "unknown".
     if last["time"].date() != now.date():
         return True
     return any((info.get(field, 0) or 0) != last[field] for field in ("usage", "usage_daily"))
 
 
-def load_snapshots(path=SNAPSHOT_FILE, now=None):
-    """Read the CSV log.
+def load_snapshots(key_id, path=SNAPSHOT_FILE, now=None):
+    """Read the rows of one API key from the CSV log.
 
-    In: the path of the log; now (UTC) is only passed in by tests.
-    Out: (rows with real types, number of damaged or future-dated lines skipped).
+    In: the fingerprint of the key, the path of the log; now (UTC) is only passed in by tests.
+    Out: (the rows of this key with real types, number of damaged or future-dated
+    lines skipped, counted over all keys).
     Does NOT repair or change the file.
     """
     if not path.exists():
         return [], 0
     now = now or datetime.now(timezone.utc)
-    rows, skipped = [], 0
+    lines, skipped = [], 0   # lines: (fingerprint or None, row or None if skipped)
     with path.open(newline="") as f:
         # Naming the columns here means a missing or repeated header can't break reading.
-        for row in csv.DictReader(f, fieldnames=SNAPSHOT_FIELDS):
-            if row["timestamp_utc"] == "timestamp_utc":   # the header line itself
+        for raw in csv.DictReader(f, fieldnames=SNAPSHOT_FIELDS):
+            if raw["timestamp_utc"] == "timestamp_utc":   # the header line itself
                 continue
+            row_key, row = raw["key_id"], None
+            # A wrong fingerprint means a broken line; trusting it would hide older rows.
+            broken = bool(row_key) and not re.fullmatch(r"k_[0-9a-f]{8}", row_key)
             try:
-                time = datetime.fromisoformat(row["timestamp_utc"])
+                time = datetime.fromisoformat(raw["timestamp_utc"])
                 if time.tzinfo is None:   # typed by hand without +00:00; the column is UTC
                     time = time.replace(tzinfo=timezone.utc)
                 # should_save refuses answers older than the last row, so one row from the
                 # future (wrong clock, typing mistake) would silently stop all saving.
-                if time > now:
-                    skipped += 1
-                    continue
-                rows.append({
-                    "time": time,
-                    "usage": float(row["usage"]),
-                    "usage_daily": float(row["usage_daily"]),
-                })
+                if time <= now and not broken:
+                    row = {
+                        "time": time,
+                        "usage": float(raw["usage"]),
+                        "usage_daily": float(raw["usage_daily"]),
+                        "key_id": row_key,   # None in rows from before fingerprints
+                    }
             except (TypeError, ValueError):   # a missing column, or text that isn't a date/number
+                pass
+            if row is None:
                 skipped += 1
-    return rows, skipped
+            lines.append((None if broken else row_key, row))
+
+    # Older rows have no fingerprint. They belong to the next key that appears after
+    # them, so walk backwards and remember whose rows we are in. A skipped line with a
+    # readable fingerprint still counts here.
+    owner, own_rows = key_id, []
+    for row_key, row in reversed(lines):
+        owner = row_key or owner
+        if row and owner == key_id:
+            own_rows.append(row)
+    return own_rows[::-1], skipped   # [::-1] puts them back in time order
 
 
 def daily_spend(snapshots, days=14, today=None):

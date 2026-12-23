@@ -9,7 +9,9 @@ from streamlit.testing.v1 import AppTest
 import runs
 import usage_api as api
 
-INFO = {"label": "test", "usage": 0.0042195, "usage_daily": 0, "usage_weekly": 0.0003,
+FAKE_KEY = "sk-" + "or-v1-fake-key-" + "x" * 10   # put together here: no text that looks like a key
+# OpenRouter's label is a shortened key, so it must not appear on the page either.
+INFO = {"label": "sk-" + "or-v1-fak...xxx", "usage": 0.0042195, "usage_daily": 0, "usage_weekly": 0.0003,
         "usage_monthly": 0.0042195, "limit": 10, "limit_remaining": 9.9957805}
 
 
@@ -17,17 +19,19 @@ INFO = {"label": "test", "usage": 0.0042195, "usage_daily": 0, "usage_weekly": 0
 def page(monkeypatch, tmp_path):
     """The page with a fake key, a fake API answer and no access to the real logs."""
     st.cache_data.clear()
-    monkeypatch.setenv("OPENROUTER_API_KEY", "fake-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_KEY)
     monkeypatch.setenv("BATCH_END", "2027-03-05")
     monkeypatch.setattr(api, "get_key_info", lambda key: INFO)
-    monkeypatch.setattr(api, "load_snapshots", lambda: ([], 0))
-    monkeypatch.setattr(api, "save_snapshot", lambda info, now: None)
+    monkeypatch.setattr(api, "load_snapshots", lambda key_id: ([], 0))
+    monkeypatch.setattr(api, "save_snapshot", lambda info, key_id, now: None)
     # Same functions, but writing to a temporary folder instead of data/
     open_, start, finish, load = runs.open_run, runs.start_run, runs.finish_run, runs.load_runs
     monkeypatch.setattr(runs, "open_run", lambda folder=tmp_path: open_(folder))
-    monkeypatch.setattr(runs, "start_run", lambda name, usage, now: start(name, usage, now, tmp_path))
-    monkeypatch.setattr(runs, "finish_run", lambda usage, now: finish(usage, now, tmp_path))
+    monkeypatch.setattr(runs, "start_run", lambda name, usage, key_id, now: start(name, usage, key_id, now, tmp_path))
+    monkeypatch.setattr(runs, "finish_run", lambda usage, key_id, now: finish(usage, key_id, now, tmp_path))
     monkeypatch.setattr(runs, "load_runs", lambda folder=tmp_path: load(folder))
+    discard = runs.discard_run
+    monkeypatch.setattr(runs, "discard_run", lambda run: discard(run, tmp_path))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -135,9 +139,76 @@ def test_unwritable_file_gives_a_message_not_a_crash(page, monkeypatch):
     page.run()
     page.button(key="start_run").click().run()
 
-    def locked(usage, now):
+    def locked(usage, key_id, now):
         raise PermissionError("runs.csv")
     monkeypatch.setattr(runs, "finish_run", locked)
     page.button(key="stop_run").click().run()
     assert not page.exception
     assert "PermissionError" in page.error[0].value
+
+
+def test_open_run_of_another_key_can_only_be_discarded(page, monkeypatch):
+    page.run()
+    page.button(key="start_run").click().run()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "other-key")
+    page.run()
+    assert "another API key" in page_text(page) and "so far" not in page_text(page)
+    assert "stop_run" not in [b.key for b in page.button]
+    page.button(key="discard_run").click().run()
+    assert not page.exception
+    assert runs.open_run() is None
+
+
+def assert_no_secret(page):
+    """Check every text, message, field and button on the page."""
+    kinds = [page.markdown, page.caption, page.success, page.warning, page.error, page.text_input]
+    shown = " ".join(str(e.value) for kind in kinds for e in kind)
+    shown += " ".join(b.label for b in page.button) + " ".join(str(e.message) for e in page.exception)
+    for secret in ["sk-or", "fake-key", "xxx", api.key_fingerprint(FAKE_KEY)]:
+        assert secret not in shown
+
+
+def test_screenshots_never_show_a_secret(page, monkeypatch):
+    page.run()
+    assert_no_secret(page)                                  # normal page
+    page.text_input(key="run_name").input(f"oops {FAKE_KEY}")
+    page.button(key="start_run").click().run()
+    assert_no_secret(page)                                  # open run, key pasted as its name
+    page.button(key="stop_run").click().run()
+    assert "[hidden key]" in page_text(page)
+    assert_no_secret(page)                                  # list of past runs
+
+    def fail(key):
+        raise requests.exceptions.InvalidHeader(f"Bearer {key}")
+    monkeypatch.setattr(api, "get_key_info", fail)
+    st.cache_data.clear()
+    page.run()
+    assert page.error
+    assert_no_secret(page)                                  # error message
+
+
+def test_pasted_key_is_hidden_even_if_start_fails(page, monkeypatch):
+    page.run()
+
+    def fail(key):
+        raise requests.ConnectionError("no network")
+    page.text_input(key="run_name").input(f"oops {FAKE_KEY}").run()
+    assert page.text_input(key="run_name").value == "oops [hidden key]"   # as soon as the text changes
+    page.text_input(key="run_name").input(f"again {FAKE_KEY}")
+    working = api.get_key_info
+    monkeypatch.setattr(api, "get_key_info", fail)
+    page.button(key="start_run").click().run()
+    assert_no_secret(page)
+    monkeypatch.setattr(api, "get_key_info", working)
+    page.run()
+    assert page.text_input(key="run_name").value == "again [hidden key]"
+    assert_no_secret(page)
+
+
+def test_name_field_is_empty_after_a_run(page):
+    page.run()
+    page.text_input(key="run_name").input("interview app")
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+    assert not page.exception
+    assert page.text_input(key="run_name").value == ""

@@ -34,6 +34,8 @@ It runs on your own computer, with your own key.
 | ⏳ **Runway** | How many days the credit lasts, and whether that is enough. |
 | 🚩 **Top-up flag** | A warning from 80% used, before your app stops working. |
 
+**Good to know:** your spending is always there, because OpenRouter counts it even while the page is closed. Runs are different: the page records one only when you press Start before it and Stop after it. The daily chart begins on the day you first open the page.
+
 ### What did that run cost?
 
 Compare two models or two prompts with real numbers. Finished runs stay in a list, where you can rename or delete them.
@@ -69,10 +71,11 @@ Already have them? Go straight to [the app](#get-and-start-the-app).
    git clone https://github.com/VeronikaYakubu/openrouter_usage.git
    cd openrouter_usage
    ```
-2. Create your settings file, then open `.env` in an editor and put your key after `OPENROUTER_API_KEY=`:
+2. Create the file for your key. This copies the empty template to a new file called `.env`:
    ```
    cp .env.example .env
    ```
+   Open `.env` (Windows: `notepad .env`, Mac: `open -e .env`, Linux: `nano .env`), put your key after `OPENROUTER_API_KEY=` and save. Git ignores this file, so your key stays on your computer.
 3. Start the page. The first start takes longer, because uv installs the packages:
    ```
    uv run streamlit run app.py

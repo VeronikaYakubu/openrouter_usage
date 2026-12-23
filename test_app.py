@@ -1,5 +1,5 @@
 """Run with:  uv run pytest   (draws the page with a fake OpenRouter, no network)"""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 import requests
@@ -7,6 +7,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import runs
+import settings
 import usage_api as api
 
 FAKE_KEY = "sk-" + "or-v1-fake-key-" + "x" * 10   # put together here: no text that looks like a key
@@ -20,7 +21,6 @@ def page(monkeypatch, tmp_path):
     """The page with a fake key, a fake API answer and no access to the real logs."""
     st.cache_data.clear()
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_KEY)
-    monkeypatch.setenv("BATCH_END", "2027-03-05")
     monkeypatch.setattr(api, "get_key_info", lambda key: INFO)
     monkeypatch.setattr(api, "load_snapshots", lambda key_id: ([], 0))
     monkeypatch.setattr(api, "save_snapshot", lambda info, key_id, now: None)
@@ -36,6 +36,10 @@ def page(monkeypatch, tmp_path):
     monkeypatch.setattr(runs, "delete_runs", lambda selected: delete(selected, tmp_path))
     rename = runs.rename_run
     monkeypatch.setattr(runs, "rename_run", lambda run, name: rename(run, name, tmp_path))
+    load_dates, save_dates, file = settings.load_dates, settings.save_dates, tmp_path / "settings.json"
+    monkeypatch.setattr(settings, "load_dates", lambda: load_dates(file))
+    monkeypatch.setattr(settings, "save_dates", lambda start, end: save_dates(start, end, file))
+    settings.save_dates(date(2026, 12, 1), date(2027, 3, 5))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -47,14 +51,6 @@ def test_page_shows_the_small_total(page):
     page.run()
     assert not page.exception
     assert "$0.0042 / $10.00" in page_text(page)
-
-
-def test_wrong_batch_end_gives_a_warning_not_a_crash(page, monkeypatch):
-    monkeypatch.setenv("BATCH_END", "31.03.2027")
-    page.run()
-    assert not page.exception
-    assert "BATCH_END" in page.warning[0].value
-    assert "$0.0042" in page_text(page)
 
 
 def test_error_message_never_shows_the_key(page, monkeypatch):
@@ -304,3 +300,94 @@ def test_rename_field_needs_one_tick_and_forgets_unsaved_text(page, tmp_path):
     assert rename_field(page).value == "[hidden key]"
     assert_no_secret(page)
     assert names_left() == ["b", "a"]
+
+
+def with_used(monkeypatch, used):
+    """Let the fake key have used this many of its $10."""
+    monkeypatch.setattr(api, "get_key_info", lambda key: INFO | {"usage": used, "limit_remaining": 10 - used})
+
+
+def test_budget_pace_shows_both_bars_and_no_flag(page):
+    page.run()
+    text = page_text(page)
+    assert "of 94 days" in text and "Budget used" in text
+    assert "Top-up" not in text
+
+
+@pytest.mark.parametrize("used, flag", [(8.5, "Top-up needed soon</b>: $1.50 of $10.00 left"),
+                                        (10.2, "Top-up needed now</b>: $0.00 of $10.00 left")])
+def test_topup_flag(page, monkeypatch, used, flag):
+    with_used(monkeypatch, used)
+    page.run()
+    assert not page.exception
+    assert flag in page_text(page)
+
+
+def test_key_without_a_limit_shows_only_the_time(page, monkeypatch):
+    monkeypatch.setattr(api, "get_key_info", lambda key: INFO | {"limit": None, "limit_remaining": None})
+    page.run()
+    assert not page.exception
+    assert "Course time" in page_text(page) and "Budget used" not in page_text(page)
+
+
+def test_first_start_asks_for_the_dates(page, monkeypatch, tmp_path):
+    (tmp_path / "settings.json").unlink()
+    with_used(monkeypatch, 9)
+    page.run()
+    assert not page.exception
+    assert "Set your course dates" in page_text(page)
+    assert "Course ends" not in page_text(page)
+    assert "Top-up needed soon" in page_text(page)   # the flag doesn't need dates
+
+
+def test_dates_can_be_changed_on_the_page(page):
+    page.run()
+    page.date_input(key="course_start").set_value(date(2026, 1, 1))
+    page.date_input(key="course_end").set_value(date(2027, 1, 1))
+    page.button(key="save_dates").click().run()
+    assert not page.exception
+    assert "of 365 days" in page_text(page) and "Course ends 01 Jan 2027" in page_text(page)
+    assert settings.load_dates() == (date(2026, 1, 1), date(2027, 1, 1))
+
+
+def test_wrong_order_is_refused_and_keeps_the_old_dates(page):
+    page.run()
+    page.date_input(key="course_end").set_value(date(2026, 1, 1))
+    page.button(key="save_dates").click().run()
+    assert not page.exception
+    assert "after the start" in page.error[0].value
+    assert "of 94 days" in page_text(page)
+
+
+@pytest.mark.parametrize("start, end, used, sentence", [
+    (date(2020, 1, 1), date(2020, 3, 1), 10, "The course is over."),
+    (date(2120, 1, 1), date(2120, 3, 1), 1, "started yet."),
+    (date(2020, 1, 1), date(2120, 1, 1), 10, "The budget is used up."),
+    (date(2020, 1, 1), date(2120, 1, 1), 9, "faster than the course"),
+])
+def test_sentence_fits_the_situation(page, monkeypatch, start, end, used, sentence):
+    settings.save_dates(start, end)
+    with_used(monkeypatch, used)
+    page.run()
+    assert not page.exception
+    assert sentence in page_text(page)
+    assert "✓" not in page_text(page).split("Budget pace")[1].split("Turns amber")[0].split("Runway")[0]
+
+
+def test_no_promise_for_a_course_that_is_over(page):
+    settings.save_dates(date(2020, 1, 1), date(2020, 3, 1))
+    page.run()
+    assert not page.exception
+    assert "The course is over." in page_text(page) and "Runway: at" in page_text(page)
+    assert "enough for the course" not in page_text(page)
+
+
+def test_dates_saved_in_another_tab_are_not_undone(page):
+    page.run()
+    settings.save_dates(date(2027, 1, 4), date(2027, 3, 5))   # as if saved in another tab
+    page.run()
+    assert page.date_input(key="course_start").value == date(2027, 1, 4)
+    page.date_input(key="course_end").set_value(date(2027, 4, 1))
+    page.button(key="save_dates").click().run()
+    assert not page.exception and not page.warning
+    assert settings.load_dates() == (date(2027, 1, 4), date(2027, 4, 1))

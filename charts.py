@@ -1,6 +1,6 @@
-"""Interface helpers: draw the gauge and the bar chart as small SVGs.
+"""Interface helpers: draw the gauge, the bar chart and the progress bars.
 
-Pure functions: numbers in, SVG text out. No API calls, no Streamlit.
+Pure functions: numbers in, SVG or HTML text out. No API calls, no Streamlit.
 """
 import math
 from datetime import timedelta
@@ -13,6 +13,7 @@ THEME = {
     "day": "#338CED",     # blue: the Today card and the daily bars
     "week": "#E24D8B",    # magenta
     "month": "#E76624",   # orange
+    "time": "#9AA1B2",    # grey: course time is not money
 }
 # Reserved for "how much of the limit is used", so a warning never looks like decoration.
 COLORS = {"ok": "#00A888", "amber": "#FBB315", "red": "#EB6263"}
@@ -59,6 +60,19 @@ def gauge_svg(used_share, limit, level):
 <text x="110" y="92" text-anchor="middle" font-size="30" font-weight="700" fill="{FG}" font-family="{FONT}">{share * 100:.0f}%</text>
 <text x="110" y="116" text-anchor="middle" font-size="12" fill="{MUTED}" font-family="{FONT}">of ${limit:,.2f} used</text>
 </svg>"""
+
+
+def progress_html(label, value, share, color):
+    """One labelled bar, for example "Course time ... 9 of 94 days (9.6%)".
+
+    In: two texts, the filled share (0..1, larger values fill the bar) and a colour.
+    Out: HTML text. Does NOT escape the texts: pass only our own words and numbers.
+    """
+    width = min(max(share, 0.0), 1.0) * 100
+    return (f'<div style="display:flex; justify-content:space-between; font-size:13px; margin-top:8px">'
+            f'<span style="color:{MUTED}">{label}</span><span>{value} ({share:.1%})</span></div>'
+            f'<div style="background:{TRACK}; border-radius:4px; height:8px; margin-top:4px">'
+            f'<div style="background:{color}; border-radius:4px; height:8px; width:{width:.1f}%"></div></div>')
 
 
 def bars_svg(per_day, avg, width=760, height=150):

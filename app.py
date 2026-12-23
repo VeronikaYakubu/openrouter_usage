@@ -9,8 +9,9 @@ import streamlit as st
 from dotenv import load_dotenv
 
 import runs
+import settings
 import usage_api as api
-from charts import COLORS, THEME, bars_svg, format_duration, format_money, gauge_svg
+from charts import COLORS, THEME, bars_svg, format_duration, format_money, gauge_svg, progress_html
 
 load_dotenv()
 st.set_page_config(page_title="OpenRouter usage", page_icon="▮", layout="centered")
@@ -238,6 +239,83 @@ def past_runs_section():
     manage_runs_section(past)
 
 
+def topup_flag(info):
+    """Draw "top-up needed" at the top of the page when the budget is nearly or fully used."""
+    state = api.topup_state(info)
+    if state is None:
+        return
+    text = "Top-up needed now" if state == "now" else "Top-up needed soon"
+    left = format_money(info["limit"] * max(1 - api.share_used(info), 0))
+    st.markdown(f'<div class="note" style="margin-bottom:14px"><b>⚑ {text}</b>: '
+                f'{left} of {format_money(info["limit"])} left.</div>', unsafe_allow_html=True)
+
+
+def pace_sentence(used, time_share, phase):
+    """Say in one sentence how the money compares with the time."""
+    if phase == "before":
+        return "The course hasn't started yet."
+    if phase == "after":
+        return "The course is over."
+    if used >= 1:
+        return "The budget is used up."
+    return {
+        "slower": "You are spending more slowly than the course is moving ✓",
+        "on pace": "You are spending about as fast as the course is moving.",
+        "faster": "You are spending faster than the course is moving.",
+    }[api.budget_pace(used, time_share)]
+
+
+def handle_save_dates():
+    """Save the two picked dates. Streamlit calls this before it redraws the page."""
+    try:
+        settings.save_dates(st.session_state["course_start"], st.session_state["course_end"])
+        message = "success", "Course dates saved."
+    except ValueError as err:   # our own messages from settings.py
+        message = "error", str(err)
+    except OSError as err:   # full disk, or the file is open in another program
+        message = "error", f"Could not save the dates ({type(err).__name__}). Check the data folder, then try again."
+    st.session_state["dates_message"] = message
+
+
+def dates_section(dates):
+    """Draw the closed "course dates" part with two calendar fields and a save button."""
+    with st.expander("course dates"):
+        # Another tab may have saved new dates. Without this, the fields here would keep
+        # the old ones, and "save" would bring them back.
+        if st.session_state.get("dates_in_fields", "nothing yet") != dates:
+            st.session_state["dates_in_fields"] = dates
+            st.session_state["course_start"], st.session_state["course_end"] = dates or (None, None)
+        first, last, button = st.columns([2, 2, 1], vertical_alignment="bottom")
+        first.date_input("First day", value=None, key="course_start", format="YYYY-MM-DD")
+        last.date_input("Last day", value=None, key="course_end", format="YYYY-MM-DD")
+        button.button("save", key="save_dates", on_click=handle_save_dates)
+        message = st.session_state.get("dates_message")
+        if message:
+            kind, text = message
+            (st.success if kind == "success" else st.error)(text)
+
+
+def pace_section(info, dates, color):
+    """Draw course time and budget as two bars, and say which one is ahead.
+
+    Without dates it asks for them. Without a fixed limit there is no budget to
+    compare, so only the time is shown.
+    """
+    if dates is None:
+        html = '<div style="margin-top:8px; font-size:14px">Set your course dates to compare spending with time.</div>'
+    else:
+        passed, total, time_share = api.course_progress(*dates)   # *dates: start and end as two arguments
+        html = progress_html("Course time", f"{passed} of {total} days", time_share, THEME["time"])
+        used = api.share_used(info)
+        if used is not None and not info.get("limit_reset"):
+            limit = info["limit"]
+            html += progress_html("Budget used", f"{format_money(used * limit)} of {format_money(limit)}", used, color)
+            sentence = pace_sentence(used, time_share, api.course_phase(*dates))
+            html += f'<div style="margin-top:10px; font-size:14px">{sentence}</div>'
+    st.markdown(f'<div class="card"><div class="lab">Budget pace</div>{html}</div>', unsafe_allow_html=True)
+    dates_section(dates)
+
+
 # A fragment is a part of the page that Streamlit can rerun alone, here on a timer.
 @st.fragment(run_every=LIVE_SECONDS)
 def main():
@@ -278,11 +356,7 @@ def main():
     per_day = api.daily_spend(snapshots)
     avg, avg_source = api.average_per_day(info, per_day)
     days_left, empty_on = api.runway(remaining, avg)
-    try:
-        batch_end = api.batch_end_from_env()
-    except ValueError:
-        batch_end = None
-        st.warning("BATCH_END in .env must look like 2027-03-05. Skipping the course-end check.")
+    dates = settings.load_dates()
 
     color = COLORS[level]
     # Hand the Python colours to the CSS as variables: "bg" becomes --bg, and so on.
@@ -295,6 +369,8 @@ def main():
         f'<div class="sub">Updated {fetched_at.astimezone():%d %b %Y, %H:%M:%S} · live, every {LIVE_SECONDS} s</div>',
         unsafe_allow_html=True,
     )
+
+    topup_flag(info)
 
     # The all-time total comes first: unlike "Today", it never resets at midnight UTC.
     # "/ limit" is left out when the limit resets, because the total never does.
@@ -317,6 +393,7 @@ def main():
         a.markdown(card("This week", format_money(info.get('usage_weekly')), THEME["week"]), unsafe_allow_html=True)
         b.markdown(card("This month", format_money(info.get('usage_monthly')), THEME["month"]), unsafe_allow_html=True)
 
+    pace_section(info, dates, color)
     run_section(key, usage)
     past_runs_section()
 
@@ -335,9 +412,9 @@ def main():
         lasts = (f"about <b>{days_left} days</b> (until about {empty_on:%d %b %Y})" if empty_on
                  else "<b>more than 10 years</b>")
         text = (f"Runway: at <b>{format_money(avg)}/day</b> ({avg_source}) your {format_money(remaining)} lasts {lasts}.")
-        if batch_end:
-            verdict = "enough for the course ✓" if empty_on is None or empty_on >= batch_end else "runs out BEFORE the course ends"
-            text += f" Course ends {batch_end:%d %b %Y}: <b>{verdict}</b>."
+        if dates and api.course_phase(*dates) != "after":
+            verdict = "enough for the course ✓" if empty_on is None or empty_on >= dates.end else "runs out BEFORE the course ends"
+            text += f" Course ends {dates.end:%d %b %Y}: <b>{verdict}</b>."
     text += f" Turns amber at {api.AMBER_AT:.0%} used, red at {api.RED_AT:.0%}."
     st.markdown(f'<div class="note">{text}</div>', unsafe_allow_html=True)
 

@@ -5,7 +5,6 @@ or from another project.
 """
 import csv
 import hashlib
-import os
 import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -20,6 +19,7 @@ SNAPSHOT_FIELDS = ["timestamp_utc", "usage", "usage_daily", "limit", "key_id"]  
 AMBER_AT = 0.80   # share of the limit used
 RED_AT = 0.95
 MAX_RUNWAY_DAYS = 3650   # about 10 years; beyond this an exact date means nothing
+PACE_TOLERANCE = 0.05    # 5 percentage points
 
 
 class DaySpend(NamedTuple):
@@ -253,10 +253,48 @@ def status_level(used_share):
     return "ok"
 
 
-def batch_end_from_env():
-    """Optional BATCH_END=YYYY-MM-DD in .env, to compare with the runway.
+def topup_state(info):
+    """Say whether the key needs more credit: None, "soon" (from AMBER_AT used) or "now".
 
-    Raises ValueError when the date has another format.
+    None also for a key without a limit, or with one that refills by itself.
     """
-    value = os.getenv("BATCH_END")
-    return date.fromisoformat(value) if value else None
+    share = share_used(info)
+    if share is None or info.get("limit_reset"):
+        return None
+    if share >= 1:
+        return "now"
+    return "soon" if share >= AMBER_AT else None
+
+
+def course_progress(start, end, today=None):
+    """How much of the course is over.
+
+    In: first and last day. Out: (days passed, total days, share 0..1).
+    Stays at 0 before the start and at the total after the end.
+    Raises ValueError if the end is not after the start.
+    """
+    total = (end - start).days
+    if total <= 0:
+        raise ValueError("The course must end after it starts.")
+    today = today or date.today()   # the local calendar day, not UTC: courses follow the calendar
+    passed = min(max((today - start).days, 0), total)
+    return passed, total, passed / total
+
+
+def course_phase(start, end, today=None):
+    """Return "before", "during" (first and last day included) or "after" the course."""
+    today = today or date.today()
+    if today < start:
+        return "before"
+    return "after" if today > end else "during"
+
+
+def budget_pace(used, time):
+    """Compare the share of the budget used with the share of the course over.
+
+    Out: "slower", "on pace" or "faster". Up to PACE_TOLERANCE more money than time is
+    still "on pace"; otherwise the first cents on day one would raise an alarm.
+    """
+    if used > time + PACE_TOLERANCE:
+        return "faster"
+    return "on pace" if used >= time else "slower"

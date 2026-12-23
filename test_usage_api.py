@@ -1,6 +1,8 @@
 """Run with:  uv run pytest   (tests the maths, no network needed)"""
 from datetime import date, datetime, timezone
 
+import pytest
+
 import usage_api as api
 
 
@@ -191,3 +193,40 @@ def test_future_row_still_marks_the_owner_of_older_rows(tmp_path):
                     "2062-12-16T09:00:00+00:00,1.0,0.5,10,k_aaaaaaaa\n")
     assert len(api.load_snapshots("k_aaaaaaaa", path)[0]) == 1
     assert api.load_snapshots("k_bbbbbbbb", path) == ([], 1)   # not key B's history
+
+
+def test_topup_flag_starts_at_80_percent():
+    def key(remaining, **more):
+        return {"usage": 1, "limit": 10, "limit_remaining": remaining} | more
+    assert api.topup_state(key(2.01)) is None
+    assert api.topup_state(key(2)) == "soon"
+    assert api.topup_state(key(0)) == api.topup_state(key(-0.5)) == "now"
+    assert api.topup_state(key(1, limit_reset="monthly")) is None   # refills by itself
+    assert api.topup_state({"usage": 50, "limit": None}) is None
+
+
+def test_course_progress():
+    start, end = date(2026, 12, 1), date(2027, 3, 5)
+    passed, total, share = api.course_progress(start, end, today=date(2026, 12, 10))
+    assert (passed, total) == (9, 94) and round(share, 3) == 0.096
+    assert api.course_progress(start, end, today=date(2026, 11, 20)) == (0, 94, 0)
+    assert api.course_progress(start, end, today=date(2028, 1, 1)) == (94, 94, 1)
+    with pytest.raises(ValueError):
+        api.course_progress(end, start)
+
+
+def test_budget_pace():
+    assert api.budget_pace(used=0.10, time=0.50) == "slower"
+    assert api.budget_pace(used=0.003, time=0) == "on pace"   # first cents on day one
+    assert api.budget_pace(used=0.80, time=0.50) == "faster"
+
+
+def test_course_phase_includes_first_and_last_day():
+    start, end = date(2026, 12, 1), date(2027, 3, 5)
+    phases = [api.course_phase(start, end, today=day)
+              for day in (date(2026, 11, 30), start, end, date(2027, 3, 6))]
+    assert phases == ["before", "during", "during", "after"]
+
+
+def test_equal_money_and_time_is_on_pace():
+    assert api.budget_pace(used=1.0, time=1.0) == "on pace"

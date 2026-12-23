@@ -1,7 +1,7 @@
 """Run with:  uv run pytest   (tests the money text and the chart, no network needed)"""
 from datetime import date, timedelta
 
-from charts import TOP_ROOM, bars_svg, format_duration, format_money
+from charts import TOP_ROOM, bars_svg, format_duration, format_money, progress_html
 from usage_api import DaySpend
 
 
@@ -30,3 +30,9 @@ def test_average_label_stays_inside_the_picture():
 
 def test_duration_has_no_fractions():
     assert format_duration(timedelta(minutes=5, seconds=12.7)) == "0:05:12"
+
+
+def test_progress_bar_never_leaves_its_frame():
+    assert "width:50.0%" in progress_html("Budget used", "$5.00 of $10.00", 0.5, "red")
+    over = progress_html("Budget used", "$12.00 of $10.00", 1.2, "red")
+    assert "width:100.0%" in over and "(120.0%)" in over   # the bar is full, the number is honest

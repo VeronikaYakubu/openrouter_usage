@@ -23,6 +23,8 @@ You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which 
    ```
 4. Open http://localhost:8501. To stop the app, press `Ctrl+C` in the terminal.
 
+**Course dates:** open "course dates" on the page and pick the first and last day of your batch. The page then compares your spending with the course time.
+
 **What did a run cost?** Type a name, press Start, use your own app with the same key, then press Stop.
 
 **Never share your key**, and never put it in a commit, an issue or a screenshot.
@@ -44,6 +46,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 - **Only on your computer.** The page answers only at `localhost` (`.streamlit/config.toml`), so others on the same network cannot open it.
 - **Safe to screenshot.** The page never shows the key, OpenRouter's label (a shortened key) or the fingerprint. Errors show only their type, and a key pasted as a run name is replaced when you leave the field, when it is saved and when it is read (until you leave the field, it is visible). Spending and run names are visible.
 - **Average per day** comes from your log once it covers 3 full days (today is left out, it is unfinished); before that it uses `usage_weekly / days so far this week`, because OpenRouter's week starts on Monday (UTC).
+- **Budget pace and top-up flag.** The pace compares the share of the budget used with the share of the course that is over; the runway below looks at recent spending and predicts. The budget is the limit OpenRouter reports for the key. From 80% used, "Top-up needed soon" appears at the top of the page.
 - **Colours:** all in `THEME` and `COLORS` in `charts.py` (`config.toml` repeats the few Streamlit needs). Violet = total, blue = today and daily bars, magenta = week, orange = month. The limit is teal normally, amber from 80% used, red from 95%; those three are used for nothing else.
 
 ## Files
@@ -56,17 +59,20 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `.env.example` | Template for your own `.env` |
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
 | `runs.py` | Measures what one run cost: total at Stop minus total at Start |
+| `settings.py` | Loads and saves the course dates picked on the page |
 | `conftest.py` | Test setup: stops any test from changing the real `data/` folder |
 | `test_usage_api.py` | Tests for the maths (no network) |
 | `test_charts.py` | Tests for the money text and the chart (no network) |
 | `test_app.py` | Tests of the page with a fake OpenRouter answer (no network) |
 | `test_snapshot.py` | Tests of the automatic snapshot (no network) |
 | `test_runs.py` | Tests of the run cost (no network) |
+| `test_settings.py` | Tests of the course dates (no network) |
 | `.streamlit/config.toml` | Dark terminal theme |
 | `data/snapshots.csv` | Your usage log (created on first run, not committed) |
 | `data/last_snapshot.log` | One line: what the last automatic snapshot did (not committed) |
 | `data/current_run.json` | The open run; exists only between Start and Stop (not committed) |
 | `data/runs.csv` | Finished runs (not committed) |
+| `data/settings.json` | Your course dates (not committed) |
 
 ## Function contracts
 
@@ -92,6 +98,13 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `hide_secrets(text)` | any text | the text with `[hidden key]` in place of keys, shortened keys and fingerprints | recognise very short pieces of a key |
 | `clean_name(text)` | typed text | a name without secrets, at most 200 characters, or "unnamed run" | change the name of a saved run |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
+| `topup_state(info)` | API answer | `None`, `"soon"` (from 80% used) or `"now"` | raise a flag for a limit that refills by itself |
+| `course_progress(start, end)` | first and last day | (days passed, total days, share); `ValueError` if the end is not later | load the dates |
+| `budget_pace(used, time)` | two shares (0..1) | `"slower"`, `"on pace"` (up to 5 points more money than time) or `"faster"` | predict the future (see `runway`) |
+| `course_phase(start, end)` | first and last day | `"before"`, `"during"` or `"after"` | compare money |
+| `load_dates()` | the settings file | `CourseDates(start, end)`, or None if missing, damaged or locked | show a message |
+| `save_dates(start, end)` | two dates | the saved file; `ValueError` if one is missing or the end is not later | check that the course is current |
+| `progress_html(label, value, share, color)` | two texts, share, colour | one labelled bar as HTML | escape the texts |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
 | `format_duration(duration)` | a timedelta | text such as `0:05:12` | show fractions of a second |
 
@@ -104,7 +117,7 @@ uv run python snapshot.py         # save one snapshot by hand
 uv run pytest                      # tests
 ```
 
-Needs `.env` with `OPENROUTER_API_KEY=...` (never committed). Optional: `BATCH_END=YYYY-MM-DD` to check whether the credit lasts until the course ends.
+Needs `.env` with `OPENROUTER_API_KEY=...` (never committed). The course dates are set on the page.
 
 ## Linux, macOS and Windows
 
@@ -157,6 +170,7 @@ Optional features that nobody is working on yet. Pick one if you like it.
 
 ## Design log (newest first)
 
+- **2026-12-23:** budget pace (money used compared with course time) and a "Top-up needed soon" flag. The course dates are picked on the page, so every batch can use its own; `BATCH_END` in `.env` is no longer used.
 - **2026-12-23:** a finished run can be renamed under "manage runs".
 - **2026-12-23:** finished runs can be deleted under "manage runs", with a confirmation.
 - **2026-12-23:** no key, key label or fingerprint on the page, and the page is reachable only from your own computer.

@@ -54,7 +54,15 @@ The page turns amber from 80% used and red from 95%.
 
 ## Quick start
 
-You need [Git](https://git-scm.com), [uv](https://docs.astral.sh/uv/) (it also installs the right Python version) and an OpenRouter key.
+### Tools you need
+
+Already have them? Go straight to [the app](#get-and-start-the-app).
+
+- [Git](https://git-scm.com/downloads), to download the project.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), to run it. It gets the right Python version and all packages by itself.
+- Your own OpenRouter key.
+
+### Get and start the app
 
 1. Get the code and open its folder:
    ```

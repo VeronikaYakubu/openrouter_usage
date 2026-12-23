@@ -29,6 +29,8 @@ You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which 
 
 **Never share your key**, and never put it in a commit, an issue or a screenshot.
 
+**Want to add something?** See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Design
 
 ```
@@ -60,6 +62,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
 | `runs.py` | Measures what one run cost: total at Stop minus total at Start |
 | `settings.py` | Loads and saves the course dates picked on the page |
+| `.github/workflows/tests.yml` | Runs all tests on Linux, Windows and macOS for every pull request |
 | `conftest.py` | Test setup: stops any test from changing the real `data/` folder |
 | `test_usage_api.py` | Tests for the maths (no network) |
 | `test_charts.py` | Tests for the money text and the chart (no network) |
@@ -167,9 +170,11 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 Optional features that nobody is working on yet. Pick one if you like it.
 
 - **Undo for deleted runs:** deleting is final today. Before each deletion, copy `data/runs.csv` to a backup file, and add a "restore" button. Restoring should add the missing runs back, so that runs finished after the deletion are not lost.
+- **Average cost per run name:** several runs with the same name could be summarised as one line: how many runs, and the average cost. That makes it easy to compare models or prompts.
 
 ## Design log (newest first)
 
+- **2026-12-23:** `CONTRIBUTING.md` and automatic tests on three systems.
 - **2026-12-23:** budget pace (money used compared with course time) and a "Top-up needed soon" flag. The course dates are picked on the page, so every batch can use its own; `BATCH_END` in `.env` is no longer used.
 - **2026-12-23:** a finished run can be renamed under "manage runs".
 - **2026-12-23:** finished runs can be deleted under "manage runs", with a confirmation.

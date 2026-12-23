@@ -1,0 +1,27 @@
+# Runs all tests on GitHub's computers for every pull request and every change to main.
+# No API key is needed: the tests use invented answers and never contact OpenRouter.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read   # the job may read the code, but change nothing
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false   # if one system fails, still show the result of the others
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Run the tests
+        run: uv run --locked pytest   # --locked: fail if uv.lock does not match pyproject.toml

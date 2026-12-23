@@ -1,0 +1,112 @@
+# openrouter_usage
+
+A small dark "terminal look" Streamlit page that shows how much of my OpenRouter course key I've used, how fast I'm spending, and whether the credit lasts until the course ends.
+
+Data comes straight from OpenRouter's official `GET https://openrouter.ai/api/v1/key` endpoint with my `OPENROUTER_API_KEY` from `.env`. The key never leaves my machine.
+
+## Design
+
+```
+usage_api.py  (logic, no Streamlit)          app.py  (web interface)
+  - get_key_info(key): calls OpenRouter         - reads .env, shows errors
+  - save_snapshot / load_snapshots (CSV)         - cards, gauge, chart, runway line
+  - daily_spend, average_per_day, runway         - refreshes every 60 s, saves a snapshot on change
+  - status_level (ok / amber / red)
+                    charts.py (draws the gauge and bars as SVG text)
+```
+
+- **One job per file.** Only `usage_api.py` talks to OpenRouter. `charts.py` only turns numbers into pictures. `app.py` only arranges things on the page.
+- **OpenRouter has no day-by-day history for a key**, so the app keeps its own: while the page is open it checks every 60 s and appends a row to `data/snapshots.csv` when a usage number changed or a new UTC day started. The more often I open it, the better the chart gets. Spending made while the app was closed is found from the all-time total: exact after one closed night, spread evenly and drawn pale (estimated) after several days. Grey ticks are days before the log began.
+- **Average per day** comes from my log once it covers 3 full days (today is left out, it is unfinished); before that it uses `usage_weekly / days so far this week`, because OpenRouter's week starts on Monday (UTC).
+- **Colours:** all in `THEME` and `COLORS` in `charts.py` (`config.toml` repeats the few Streamlit needs). Violet = total, blue = today and daily bars, magenta = week, orange = month. The limit is teal normally, amber from 80% used, red from 95%; those three are used for nothing else.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `usage_api.py` | Calls OpenRouter, keeps the snapshot log, does the maths |
+| `charts.py` | Gauge and bar chart as SVG |
+| `app.py` | The Streamlit page |
+| `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
+| `test_usage_api.py` | Tests for the maths (no network) |
+| `test_charts.py` | Tests for the money text and the chart (no network) |
+| `test_app.py` | Tests of the page with a fake OpenRouter answer (no network) |
+| `test_snapshot.py` | Tests of the automatic snapshot (no network) |
+| `.streamlit/config.toml` | Dark terminal theme |
+| `data/snapshots.csv` | My usage log (created on first run, not committed) |
+| `data/last_snapshot.log` | One line: what the last automatic snapshot did (not committed) |
+
+## Function contracts
+
+| Function | In | Out | Does NOT do |
+|---|---|---|---|
+| `get_key_info(api_key)` | the key | OpenRouter's `data` dict (`usage`, `usage_daily`, `usage_weekly`, `usage_monthly`, `limit`, `limit_remaining`, `label`, ...) | retry, save anything, print |
+| `load_snapshots()` | the CSV log | (rows, number of damaged lines skipped) | repair the file |
+| `daily_spend(snapshots, days=14)` | log rows | list of `DaySpend(day, amount or None, estimated)`, oldest first | know the exact day of spending after several closed days |
+| `share_used(info)` | API answer | share of the current limit (0..1) or None | compare the all-time total with a resetting limit |
+| `should_save(info, snapshots, now)` | API answer, log rows, UTC time | True if the answer adds something new | save anything, look at the limit |
+| `runway(remaining, avg_per_day)` | $ left, $ per day | `(days_left, date)`, `(3650, None)` beyond 10 years, `(0, today)` when used up, or `(None, None)` | guess when there is no limit |
+| `take_snapshot(api_key)` | the key | short text: saved, nothing new or failed | retry, show the key |
+| `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
+
+## Run
+
+```
+cd ~/path/to/openrouter_usage
+uv run streamlit run app.py        # http://localhost:8501
+uv run python snapshot.py         # save one snapshot by hand
+uv run pytest                      # tests
+```
+
+Needs `.env` with `OPENROUTER_API_KEY=...` (never committed). Optional: `BATCH_END=YYYY-MM-DD` to check whether the credit lasts until the course ends.
+
+## Linux, macOS and Windows
+
+The Python code is the same everywhere. On a new computer: install uv, copy the project, create `.env`, run `uv sync`. `.venv` can't be copied between systems, and each computer keeps its own log in `data/`.
+
+Only the automatic snapshot needs a hook that fits the terminal. Adjust the folder if the project is somewhere else.
+
+**Linux / WSL** (`~/.bash_aliases`) and **macOS** (`~/.zshrc`):
+
+```bash
+openrouter_dir=~/path/to/openrouter_usage
+if [ -x "$openrouter_dir/.venv/bin/python" ]; then
+    mkdir -p "$openrouter_dir/data"
+    ("$openrouter_dir/.venv/bin/python" "$openrouter_dir/snapshot.py" > "$openrouter_dir/data/last_snapshot.log" 2>&1 &)
+fi
+unset openrouter_dir
+```
+
+**Windows PowerShell** (open the file with `notepad $PROFILE`), for a project folder on Windows itself, not in WSL:
+
+```powershell
+$dir = "$HOME\path\to\openrouter_usage"
+$py = "$dir\.venv\Scripts\python.exe"
+if (Test-Path $py) {
+    New-Item -ItemType Directory -Force "$dir\data" | Out-Null
+    # PowerShell needs two different files for normal output and errors
+    Start-Process $py -ArgumentList "`"$dir\snapshot.py`"" -NoNewWindow `
+        -RedirectStandardOutput "$dir\data\last_snapshot.log" `
+        -RedirectStandardError "$dir\data\last_snapshot_errors.log"
+}
+```
+
+Status: written for WSL first. The macOS and Windows hooks have not been tried on a real machine yet.
+
+## Known limits
+
+- The chart can only estimate which day money was spent on when the app was closed for several days.
+- Live update works only while the page is open: every 60 s, with a 55 s cache. The refresh button clears the cache.
+- `usage_daily` resets at midnight UTC (not at midnight where you live), so "today" follows UTC days.
+- After changing `.env`, restart the app: a running app keeps the old key.
+- If the limit resets (for example monthly), the runway ignores the refill and can look too short.
+
+## Design log (newest first)
+
+- **2026-12-23:** `snapshot.py` saves a snapshot whenever a terminal opens, so daily spending is known without opening the page.
+- **2026-12-23:** fixes from the second review: average label no longer cut off, a used-up limit and a $0 limit are shown correctly.
+- **2026-12-23:** new colours: neutral dark background and one accent per number, because the all-green look was tiring.
+- **2026-12-23:** fixes from the first code review: missed spending, average, very long runway, midnight timestamps, damaged log lines, wrong `BATCH_END`, resetting limits, and no API key in error messages.
+- **2026-12-23:** live update every 60 s (Streamlit fragment); a snapshot is saved only on change or a new UTC day.
+- **2026-12-23:** amounts under one cent show 4 decimals (they were rounded to $0.00), and a new "Used in total" card shows all-time usage.
+- **2026-12-16:** first version: OpenRouter `/key`, CSV snapshot log, gauge + daily bars + runway, terminal theme (look B).

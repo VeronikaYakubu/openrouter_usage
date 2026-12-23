@@ -1,0 +1,19 @@
+[project]
+name = "openrouter-usage"
+version = "0.1.0"
+description = "Add your description here"
+authors = [
+    { name = "Veronika Yakubu", email = "111531477+VeronikaYakubu@users.noreply.github.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+

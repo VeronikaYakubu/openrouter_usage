@@ -163,3 +163,46 @@ def test_guard_stops_changes_in_the_data_folder(tmp_path, monkeypatch):
 @pytest.mark.parametrize("secret", [f"sk-or-v1-{HEX}", "sk-" + "ant-api03-" + "x" * 10, "sk-proj-" + "x1xx1" * 10])
 def test_key_glued_to_a_word_is_hidden(secret):
     assert secret[-6:] not in runs.hide_secrets(f"test{secret}")
+
+
+def log_of(tmp_path, *names):
+    """Write one finished run per name, a minute apart, and return them oldest first."""
+    for n, name in enumerate(names):
+        begin = START + timedelta(minutes=n)
+        runs.start_run(name, 1.0, "k_aaaaaaaa", begin, tmp_path)
+        runs.finish_run(1.5, "k_aaaaaaaa", begin + timedelta(seconds=30), tmp_path)
+    return runs.load_runs(tmp_path)[0][::-1]
+
+
+def test_delete_removes_only_the_selected_runs(tmp_path):
+    first, second, third = log_of(tmp_path, "same name", "same name", "third, with comma")
+    runs.start_run("open", 2.0, "k_aaaaaaaa", STOP, tmp_path)
+    assert runs.delete_runs([second], tmp_path) == 1
+    assert runs.load_runs(tmp_path) == ([third, first], 0)
+    assert runs.open_run(tmp_path)["name"] == "open"
+
+
+def test_delete_all_then_log_a_new_run(tmp_path):
+    past = log_of(tmp_path, "a", "b")
+    assert runs.delete_runs(past, tmp_path) == 2
+    assert runs.load_runs(tmp_path) == ([], 0)
+    runs.start_run("c", 1.0, "k_aaaaaaaa", STOP, tmp_path)
+    runs.finish_run(1.5, "k_aaaaaaaa", STOP, tmp_path)
+    assert [r.name for r in runs.load_runs(tmp_path)[0]] == ["c"]
+
+
+def test_delete_keeps_damaged_lines_and_foreign_letters(tmp_path):
+    run, = log_of(tmp_path, "a")   # the comma unpacks a list with exactly one item
+    log = tmp_path / runs.RUNS_FILE
+    odd_lines = "Übung,2026-12-20T12:00:00+00:00,2026-12-20T12:05:00+00:00,0.5\r\ncut off,2026-12-\r\n".encode("cp1252")
+    log.write_bytes(log.read_bytes() + odd_lines)
+    assert runs.delete_runs([run], tmp_path) == 1
+    assert log.read_bytes().endswith(odd_lines)
+
+
+def test_deleting_twice_or_without_a_log_changes_nothing(tmp_path):
+    run, _ = log_of(tmp_path, "a", "b")
+    runs.delete_runs([run], tmp_path)
+    assert runs.delete_runs([run], tmp_path) == 0   # already gone, for example an old tab
+    assert len(runs.load_runs(tmp_path)[0]) == 1
+    assert runs.delete_runs([run], tmp_path / "missing") == 0

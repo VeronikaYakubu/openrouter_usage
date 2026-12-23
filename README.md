@@ -86,6 +86,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `write_in_one_step(path, content)` | path, new content as bytes | the replaced file, never half-written | keep the old content |
 | `append_run(run, path)` | a `Run`, the log | the log with one more row | change the old rows |
 | `discard_run(run)` | the run shown on the page | True if it was deleted | touch another open run or finished runs |
+| `delete_runs(selected)` | finished runs from `load_runs` | number of runs removed, for good | touch the open run, damaged lines or the spending data |
 | `hide_secrets(text)` | any text | the text with `[hidden key]` in place of keys, shortened keys and fingerprints | recognise very short pieces of a key |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
@@ -145,8 +146,15 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 - A run's cost includes everything that used the key between Start and Stop, also other apps.
 - OpenRouter may count a call late (delay not measured yet). Stopping too early gives a cost that is too low.
 
+## Ideas for later
+
+Optional features that nobody is working on yet. Pick one if you like it.
+
+- **Undo for deleted runs:** deleting is final today. Before each deletion, copy `data/runs.csv` to a backup file, and add a "restore" button. Restoring should add the missing runs back, so that runs finished after the deletion are not lost.
+
 ## Design log (newest first)
 
+- **2026-12-23:** finished runs can be deleted under "manage runs", with a confirmation.
 - **2026-12-23:** no key, key label or fingerprint on the page, and the page is reachable only from your own computer.
 - **2026-12-23:** key fingerprint in the snapshot log and the open run, so changing the API key no longer creates false spending.
 - **2026-12-23:** ready to share: quick start, `.env.example`, and no personal setup notes.

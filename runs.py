@@ -174,6 +174,15 @@ def discard_run(run, data_dir=DATA_DIR):
     return True
 
 
+def parse_run(row):
+    """Turn one line of the log (a list of texts) into a Run, or None if it is damaged."""
+    try:
+        name, started, finished, cost = row[:4]
+        return Run(hide_secrets(name), datetime.fromisoformat(started), datetime.fromisoformat(finished), float(cost))
+    except ValueError:   # too few columns, or text that isn't a date/number
+        return None
+
+
 def load_runs(data_dir=DATA_DIR):
     """Read the log of finished runs.
 
@@ -186,12 +195,41 @@ def load_runs(data_dir=DATA_DIR):
     runs, skipped = [], 0
     # errors="replace": a file saved by Excel in another encoding shows a wrong letter, not a crash.
     with path.open(newline="", encoding="utf-8", errors="replace") as f:
-        for row in csv.DictReader(f, fieldnames=RUN_FIELDS):
-            if row["started_utc"] == "started_utc":   # the header line itself
+        for row in csv.reader(f):
+            if not row or row[1:2] == ["started_utc"]:   # an empty line or the header
                 continue
-            try:
-                runs.append(Run(hide_secrets(row["name"]), datetime.fromisoformat(row["started_utc"]),
-                                datetime.fromisoformat(row["finished_utc"]), float(row["cost"])))
-            except (TypeError, ValueError):
+            run = parse_run(row)
+            if run:
+                runs.append(run)
+            else:
                 skipped += 1
     return runs[::-1], skipped   # [::-1] reverses the list: the file is oldest first
+
+
+def delete_runs(selected, data_dir=DATA_DIR):
+    """Remove finished runs from the log. This cannot be undone.
+
+    In: the runs to remove, as load_runs returned them. Out: how many were removed.
+    Keeps every other line, damaged ones too. Removes all copies of a selected run.
+    Does NOT touch the open run or the spending data in snapshots.csv.
+    """
+    path = data_dir / RUNS_FILE
+    if not path.exists():
+        return 0
+    # Only one run can be open at a time, so its start and end identify it.
+    wanted = {(run.started, run.finished) for run in selected}
+    # surrogateescape keeps bytes that are not valid UTF-8, so they are written back unchanged.
+    old = path.read_bytes().decode("utf-8", errors="surrogateescape")
+    lines = csv.reader(io.StringIO(old, newline=""))
+    kept, deleted = [], 0
+    for row in lines:
+        run = parse_run(row)
+        if run and (run.started, run.finished) in wanted:
+            deleted += 1
+        else:
+            kept.append(row)
+    if deleted:
+        text = io.StringIO(newline="")
+        csv.writer(text).writerows(kept)
+        write_in_one_step(path, text.getvalue().encode("utf-8", errors="surrogateescape"))
+    return deleted

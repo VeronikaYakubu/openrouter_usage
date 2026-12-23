@@ -32,6 +32,8 @@ def page(monkeypatch, tmp_path):
     monkeypatch.setattr(runs, "load_runs", lambda folder=tmp_path: load(folder))
     discard = runs.discard_run
     monkeypatch.setattr(runs, "discard_run", lambda run: discard(run, tmp_path))
+    delete = runs.delete_runs
+    monkeypatch.setattr(runs, "delete_runs", lambda selected: delete(selected, tmp_path))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -122,6 +124,7 @@ def test_list_shows_only_the_newest_runs(page, monkeypatch):
     text = page_text(page)
     assert "<td>run 12</td>" in text and "<td>run 3</td>" in text
     assert "<td>run 2</td>" not in text
+    assert not page.exception   # all 12 have the same times here
     assert "runs.csv" in page.warning[0].value   # the damaged line is reported
 
 
@@ -212,3 +215,56 @@ def test_name_field_is_empty_after_a_run(page):
     page.button(key="stop_run").click().run()
     assert not page.exception
     assert page.text_input(key="run_name").value == ""
+
+
+def fill_log(tmp_path, *names):
+    """Put finished runs into the temporary log, a minute apart."""
+    lines = [f"{name},2026-12-16T12:{n:02}:00+00:00,2026-12-16T12:{n:02}:30+00:00,0.001\n" for n, name in enumerate(names)]
+    (tmp_path / runs.RUNS_FILE).write_text("".join(lines))
+
+
+def names_left():
+    return [run.name for run in runs.load_runs()[0]]
+
+
+def test_delete_needs_a_tick_and_a_confirmation(page, tmp_path):
+    fill_log(tmp_path, "a", "b", "c")
+    page.run()
+    assert page.button(key="delete_selected").disabled
+    page.checkbox[1].check().run()   # newest first, so this is "b"
+    page.button(key="delete_selected").click().run()
+    assert "Delete 1 run(s)" in page.warning[0].value
+    assert names_left() == ["c", "b", "a"]   # nothing happens before "yes"
+    page.button(key="cancel_delete").click().run()
+    assert not page.warning and len(names_left()) == 3
+    page.button(key="delete_selected").click().run()
+    page.button(key="confirm_delete").click().run()
+    assert not page.exception
+    assert names_left() == ["c", "a"]
+    assert "Deleted 1 run(s)" in page.success[0].value
+    assert not any(box.value for box in page.checkbox)
+
+
+def test_select_all_and_delete_everything(page, tmp_path):
+    fill_log(tmp_path, "a", "*b* $x$")
+    page.run()
+    page.button(key="select_all").click().run()
+    assert all(box.value for box in page.checkbox)
+    assert page.button(key="select_all").label == "select none"
+    page.button(key="delete_selected").click().run()
+    page.button(key="confirm_delete").click().run()
+    assert not page.exception
+    assert names_left() == [] and "Past runs" not in page_text(page)
+
+
+def test_same_run_twice_in_the_file_gets_one_tick_box(page, tmp_path):
+    fill_log(tmp_path, "a", "b")
+    log = tmp_path / runs.RUNS_FILE
+    log.write_text(log.read_text() * 2)
+    page.run()
+    assert not page.exception
+    assert len(page.checkbox) == 2
+    page.checkbox[0].check().run()
+    page.button(key="delete_selected").click().run()
+    page.button(key="confirm_delete").click().run()
+    assert names_left() == ["a", "a"]   # both copies of "b" are gone

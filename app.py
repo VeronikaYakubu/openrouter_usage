@@ -1,5 +1,6 @@
 """Interface: the Streamlit page. Run with:  uv run streamlit run app.py"""
 import os
+import re
 from datetime import datetime, timezone
 from html import escape
 
@@ -129,6 +130,65 @@ def run_section(key, usage):
         (st.success if kind == "success" else st.error)(text)
 
 
+def plain(text):
+    """Escape Markdown signs, so a run name like "*a*" is shown exactly as typed."""
+    return re.sub(r"([\\`*_{}\[\]()<>#+\-.!$:|~&])", r"\\\1", text)
+
+
+def handle_select_all(keys, ticked):
+    """Tick or untick every run. Streamlit calls this before it redraws the page."""
+    for key in keys:
+        st.session_state[key] = ticked
+
+
+def handle_ask_delete(asking):
+    """Open or close the "are you sure" step."""
+    st.session_state["asking_delete"] = asking
+
+
+def handle_delete(selected):
+    """Delete the runs shown in the question and leave a message for the page."""
+    st.session_state["asking_delete"] = False
+    try:
+        count = runs.delete_runs(selected)
+        message = "success", f"Deleted {count} run(s)."
+    except OSError as err:   # full disk, or the file is open in another program
+        message = "error", f"Could not delete ({type(err).__name__}). Check the data folder, then try again."
+    st.session_state["run_message"] = message
+
+
+def manage_runs_section(past):
+    """Draw the closed "manage runs" part: tick runs, press delete, confirm.
+
+    In: all finished runs, newest first. Spending data is not affected.
+    """
+    # One box per run, even if a line is in the file twice: two boxes with the same key crash the page.
+    past = list({(run.started, run.finished): run for run in past}.values())
+    with st.expander("manage runs"):
+        # The key contains the run's times, not its position, so a new run can't move a tick.
+        keys = [f"pick {run.started.isoformat()} {run.finished.isoformat()}" for run in past]
+        with st.container(height=260 if len(past) > 6 else "content"):
+            ticks = [
+                st.checkbox(f"{run.started.astimezone():%d %b, %H:%M} · {plain(run.name)} · {plain(f'${run.cost:.4f}')}", key=key)
+                for run, key in zip(past, keys)
+            ]
+        selected = [run for run, ticked in zip(past, ticks) if ticked]
+        if not selected:   # otherwise the next tick would jump straight to the question
+            st.session_state["asking_delete"] = False
+
+        all_ticked = len(selected) == len(past)
+        left, right = st.columns(2)
+        left.button("select none" if all_ticked else "select all", key="select_all",
+                    on_click=handle_select_all, args=(keys, not all_ticked))
+        right.button("delete selected", key="delete_selected", disabled=not selected,
+                     on_click=handle_ask_delete, args=(True,))
+        if st.session_state.get("asking_delete"):
+            st.warning(f"Delete {len(selected)} run(s) for good? Your spending data stays.")
+            yes, no = st.columns(2)
+            yes.button("yes, delete", key="confirm_delete", on_click=handle_delete, args=(selected,))
+            no.button("cancel", key="cancel_delete", on_click=handle_ask_delete, args=(False,))
+
+
 def past_runs_section():
     """Draw the newest RUNS_SHOWN finished runs as a table; nothing if there are none."""
     past, skipped = runs.load_runs()
@@ -148,6 +208,7 @@ def past_runs_section():
         f'<th class="num">Cost</th></tr>{rows}</table></div>',
         unsafe_allow_html=True,
     )
+    manage_runs_section(past)
 
 
 # A fragment is a part of the page that Streamlit can rerun alone, here on a timer.

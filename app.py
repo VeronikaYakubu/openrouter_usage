@@ -1,4 +1,8 @@
-"""Interface: the Streamlit page. Run with:  uv run streamlit run app.py"""
+"""Interface: the Streamlit page.
+
+Run with:  uv run streamlit run app.py
+"""
+
 import os
 import re
 from datetime import datetime, timezone
@@ -11,120 +15,212 @@ from dotenv import load_dotenv
 import runs
 import settings
 import usage_api as api
-from charts import COLORS, THEME, bars_svg, format_duration, format_money, gauge_svg, progress_html
+from charts import (
+    COLORS,
+    THEME,
+    bars_svg,
+    format_duration,
+    format_money,
+    gauge_svg,
+    progress_html,
+)
 
 load_dotenv()
-st.set_page_config(page_title="OpenRouter usage", page_icon="▮", layout="centered")
+st.set_page_config(
+    page_title="OpenRouter usage", page_icon="▮", layout="centered"
+)
 
 CSS = """
 <style>
 .stApp { background:var(--bg); color:var(--text); }
 header[data-testid="stHeader"] { background:transparent; }
 .block-container { max-width:880px; padding-top:2rem; }
-.k { color:var(--total); font-size:11px; letter-spacing:.14em; text-transform:uppercase; font-weight:700; }
+.k { color:var(--total); font-size:11px; letter-spacing:.14em;
+  text-transform:uppercase; font-weight:700; }
 .h1 { font-size:28px; font-weight:700; margin:2px 0 2px; }
 .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
-.card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px 16px; margin-bottom:14px; }
+.card { background:var(--card); border:1px solid var(--border);
+  border-radius:8px; padding:14px 16px; margin-bottom:14px; }
 .lab { color:var(--muted); font-size:12px; }
 .val { font-size:24px; font-weight:700; margin-top:4px; }
-.note { background:var(--card); border-left:4px solid var(--level); border-radius:8px; padding:12px 16px; font-size:14px; }
+.note { background:var(--card); border-left:4px solid var(--level);
+  border-radius:8px; padding:12px 16px; font-size:14px; }
 .note b { color:var(--level); }
 .runs { width:100%; border-collapse:collapse; margin-top:8px; font-size:14px; }
-.runs th, .runs td { border:0; border-top:1px solid var(--border); padding:6px 8px 6px 0; text-align:left; }
+.runs th, .runs td { border:0; border-top:1px solid var(--border);
+  padding:6px 8px 6px 0; text-align:left; }
 .runs th { color:var(--muted); font-size:12px; font-weight:400; border-top:0; }
 .runs .num { text-align:right; }
 </style>
 """
 
-LIVE_SECONDS = 60    # how often the open page refreshes itself
-CACHE_SECONDS = 55   # a bit shorter, so each refresh finds the old answer expired
-RUNS_SHOWN = 10      # older runs stay in data/runs.csv
+LIVE_SECONDS = 60  # how often the open page refreshes itself
+# A bit shorter, so each refresh finds the old answer expired
+CACHE_SECONDS = 55
+RUNS_SHOWN = 10  # older runs stay in data/runs.csv
 
 
 @st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
 def fetch(api_key):
-    """Return (API answer, UTC time of the call). Cached so extra reruns don't call the API."""
-    # Time first: an answer that arrives just after midnight must not count for the new day.
+    """Return (API answer, UTC time of the call).
+
+    Cached, so extra reruns don't call the API.
+    """
+    # Time first: an answer that arrives just after midnight must not
+    # count for the new day.
     asked_at = datetime.now(timezone.utc)
     return api.get_key_info(api_key), asked_at
 
 
 def card(label, value, color=None):
-    """HTML for one number card. color draws a stripe on the left edge; the text stays neutral."""
+    """Return the HTML for one number card.
+
+    color draws a stripe on the left edge; the text stays neutral.
+    """
     style = f' style="border-left:4px solid {color}"' if color else ""
-    return f'<div class="card"{style}><div class="lab">{label}</div><div class="val">{value}</div></div>'
+    return (
+        f'<div class="card"{style}><div class="lab">{label}</div>'
+        f'<div class="val">{value}</div></div>'
+    )
 
 
 def handle_run_click(key, starting):
-    """Start or stop a run. Streamlit calls this before it redraws the page.
+    """Start or stop a run, before Streamlit redraws the page.
 
     In: the API key; starting=True for Start, False for Stop.
-    Out: nothing; the result text goes to st.session_state["run_message"].
+    Out: nothing; the result text goes to
+    st.session_state["run_message"].
     Does NOT draw anything.
     """
-    # The cached total can be 55 s old, which would give a wrong cost: always ask again.
+    # The cached total can be 55 s old, which would give a wrong cost:
+    # always ask again.
     fetch.clear()
     try:
         info, asked_at = fetch(key)
         usage = info.get("usage")
-        if usage is None:   # counting it as $0 would give a wildly wrong cost
-            raise ValueError("OpenRouter sent no total. Nothing changed, try again.")
+        if usage is None:  # counting it as $0 would give a wildly wrong cost
+            raise ValueError(
+                "OpenRouter sent no total. Nothing changed, try again."
+            )
         if starting:
-            runs.start_run(st.session_state.get("run_name", ""), usage, api.key_fingerprint(key), asked_at)
-            st.session_state["run_name"] = ""   # or the next run would get the same name
-            message = None   # the running card says enough
+            runs.start_run(
+                st.session_state.get("run_name", ""),
+                usage,
+                api.key_fingerprint(key),
+                asked_at,
+            )
+            # Or the next run would get the same name
+            st.session_state["run_name"] = ""
+            message = None  # the running card says enough
         else:
             run = runs.finish_run(usage, api.key_fingerprint(key), asked_at)
-            message = "success", f"Run finished: {format_money(run.cost)} in {format_duration(run.duration)} (h:mm:ss)."
+            message = (
+                "success",
+                f"Run finished: {format_money(run.cost)} in "
+                f"{format_duration(run.duration)} (h:mm:ss).",
+            )
     except requests.RequestException as err:
-        # Must come first: requests errors can also be ValueError or OSError, and their text can contain the key.
-        message = "error", f"Could not read the total ({type(err).__name__}). Nothing changed, try again."
-    except OSError as err:   # full disk, or the file is open in another program
-        message = "error", f"Could not write the run files ({type(err).__name__}). Check the data folder, then try again."
-    except ValueError as err:   # our own messages
+        # Must come first: requests errors can also be ValueError or
+        # OSError, and their text can contain the key.
+        message = (
+            "error",
+            f"Could not read the total ({type(err).__name__}). "
+            "Nothing changed, try again.",
+        )
+    except OSError as err:
+        # Full disk, or the file is open in another program
+        message = (
+            "error",
+            f"Could not write the run files ({type(err).__name__}). "
+            "Check the data folder, then try again.",
+        )
+    except ValueError as err:  # our own messages
         message = "error", str(err)
     st.session_state["run_message"] = message
 
 
 def hide_pasted_key(field):
-    """Clean a name field, given its key. Streamlit calls this as soon as its text changes."""
+    """Clean a name field, given its key.
+
+    Streamlit calls this as soon as its text changes.
+    """
     st.session_state[field] = runs.hide_secrets(st.session_state[field])
 
 
 def handle_discard_click(run):
-    """Drop `run`, the one shown on the page. Streamlit calls this before it redraws the page."""
+    """Drop `run`, the one shown on the page, before the redraw."""
     try:
         deleted = runs.discard_run(run)
-        st.session_state["run_message"] = None if deleted else (
-            "error", "Nothing was deleted: that run is no longer open.")
+        st.session_state["run_message"] = (
+            None
+            if deleted
+            else ("error", "Nothing was deleted: that run is no longer open.")
+        )
     except OSError as err:
-        st.session_state["run_message"] = "error", f"Could not delete the open run ({type(err).__name__})."
+        st.session_state["run_message"] = (
+            "error",
+            f"Could not delete the open run ({type(err).__name__}).",
+        )
 
 
 def run_section(key, usage):
-    """Draw Start (with a name field) or, while a run is open, its cost so far and Stop.
+    """Draw Start, or the cost so far and Stop while a run is open.
 
-    If the run belongs to another API key, offers to discard it instead of Stop.
+    If the run belongs to another API key, offers to discard it instead
+    of Stop.
     """
     run = runs.open_run()
     if run is None:
         field, button = st.columns([3, 1], vertical_alignment="bottom")
-        field.text_input("What did this run cost?", key="run_name", max_chars=runs.MAX_NAME,
-                         on_change=hide_pasted_key, args=("run_name",),
-                         placeholder="e.g. interview app, 5 questions")
-        button.button("▶ start run", key="start_run", on_click=handle_run_click, args=(key, True))
+        field.text_input(
+            "What did this run cost?",
+            key="run_name",
+            max_chars=runs.MAX_NAME,
+            on_change=hide_pasted_key,
+            args=("run_name",),
+            placeholder="e.g. interview app, 5 questions",
+        )
+        button.button(
+            "▶ start run",
+            key="start_run",
+            on_click=handle_run_click,
+            args=(key, True),
+        )
     else:
-        # escape: the name is typed text, so a "<" in it must not become HTML
-        label = f'Running since {run["started"].astimezone():%H:%M}: {escape(run["name"])}'
+        # escape: the name is typed text, so a "<" in it must not become
+        # HTML
+        since = f"{run['started'].astimezone():%H:%M}"
+        label = f"Running since {since}: {escape(run['name'])}"
         if run["key_id"] in (None, api.key_fingerprint(key)):
-            so_far = f'{format_money(max(usage - run["usage"], 0))} so far'
-            st.markdown(card(label, so_far, THEME["total"]), unsafe_allow_html=True)
-            st.button("■ stop run", key="stop_run", on_click=handle_run_click, args=(key, False))
-            st.caption("OpenRouter may count a call late. Press refresh until the amount stops growing, then stop.")
+            so_far = f"{format_money(max(usage - run['usage'], 0))} so far"
+            st.markdown(
+                card(label, so_far, THEME["total"]), unsafe_allow_html=True
+            )
+            st.button(
+                "■ stop run",
+                key="stop_run",
+                on_click=handle_run_click,
+                args=(key, False),
+            )
+            st.caption(
+                "OpenRouter may count a call late. "
+                "Press refresh until the amount stops growing, then stop."
+            )
         else:
-            st.markdown(card(label, "started with another API key", THEME["total"]), unsafe_allow_html=True)
-            st.button("✕ discard run", key="discard_run", on_click=handle_discard_click, args=(run,))
-            st.caption("To finish this run, put its key back in .env and restart the app. Discard deletes it.")
+            st.markdown(
+                card(label, "started with another API key", THEME["total"]),
+                unsafe_allow_html=True,
+            )
+            st.button(
+                "✕ discard run",
+                key="discard_run",
+                on_click=handle_discard_click,
+                args=(run,),
+            )
+            st.caption(
+                "To finish this run, put its key back in .env and restart the "
+                "app. Discard deletes it."
+            )
 
     message = st.session_state.get("run_message")
     if message:
@@ -133,12 +229,12 @@ def run_section(key, usage):
 
 
 def plain(text):
-    """Escape Markdown signs, so a run name like "*a*" is shown exactly as typed."""
+    """Escape Markdown signs, so a name like "*a*" shows as typed."""
     return re.sub(r"([\\`*_{}\[\]()<>#+\-.!$:|~&])", r"\\\1", text)
 
 
 def handle_select_all(keys, ticked):
-    """Tick or untick every run. Streamlit calls this before it redraws the page."""
+    """Tick or untick every run, before the page is redrawn."""
     for key in keys:
         st.session_state[key] = ticked
 
@@ -149,90 +245,160 @@ def handle_ask_delete(asking):
 
 
 def handle_delete(selected):
-    """Delete the runs shown in the question and leave a message for the page."""
+    """Delete the runs shown in the question and leave a message."""
     st.session_state["asking_delete"] = False
     try:
         count = runs.delete_runs(selected)
         message = "success", f"Deleted {count} run(s)."
-    except OSError as err:   # full disk, or the file is open in another program
-        message = "error", f"Could not delete ({type(err).__name__}). Check the data folder, then try again."
+    except OSError as err:
+        # Full disk, or the file is open in another program
+        message = (
+            "error",
+            f"Could not delete ({type(err).__name__}). "
+            "Check the data folder, then try again.",
+        )
     st.session_state["run_message"] = message
 
 
 def handle_rename(run, field, tick):
-    """Rename `run` to the text in `field`, then untick it so the field closes."""
+    """Rename `run` to the text in `field`, then untick it.
+
+    Unticking closes the field.
+    """
     try:
         if runs.rename_run(run, st.session_state[field]):
             message = "success", "Run renamed."
         else:
-            message = "error", "Nothing was renamed: that run is no longer in the list."
+            message = (
+                "error",
+                "Nothing was renamed: that run is no longer in the list.",
+            )
         st.session_state[tick] = False
-    except OSError as err:   # full disk, or the file is open in another program
-        message = "error", f"Could not rename ({type(err).__name__}). Check the data folder, then try again."
+    except OSError as err:
+        # Full disk, or the file is open in another program
+        message = (
+            "error",
+            f"Could not rename ({type(err).__name__}). "
+            "Check the data folder, then try again.",
+        )
     st.session_state["run_message"] = message
 
 
 def manage_runs_section(past):
-    """Draw the closed "manage runs" part: tick one run to rename it, or any number to delete them.
+    """Draw the closed "manage runs" part.
 
+    Tick one run to rename it, or any number to delete them.
     In: all finished runs, newest first. Spending data is not affected.
     """
-    # One box per run, even if a line is in the file twice: two boxes with the same key crash the page.
+    # One box per run, even if a line is in the file twice: two boxes
+    # with the same key crash the page.
     past = list({(run.started, run.finished): run for run in past}.values())
     with st.expander("manage runs"):
-        # The key contains the run's times, not its position, so a new run can't move a tick.
-        keys = [f"pick {run.started.isoformat()} {run.finished.isoformat()}" for run in past]
+        # The key contains the run's times, not its position, so a new
+        # run can't move a tick.
+        keys = [
+            f"pick {run.started.isoformat()} {run.finished.isoformat()}"
+            for run in past
+        ]
         with st.container(height=260 if len(past) > 6 else "content"):
             ticks = [
-                st.checkbox(f"{run.started.astimezone():%d %b, %H:%M} · {plain(run.name)} · {plain(f'${run.cost:.4f}')}", key=key)
+                st.checkbox(
+                    f"{run.started.astimezone():%d %b, %H:%M} · "
+                    f"{plain(run.name)} · {plain(f'${run.cost:.4f}')}",
+                    key=key,
+                )
                 for run, key in zip(past, keys)
             ]
         selected = [run for run, ticked in zip(past, ticks) if ticked]
-        if not selected:   # otherwise the next tick would jump straight to the question
+        if not selected:
+            # Otherwise the next tick would jump straight to the
+            # question
             st.session_state["asking_delete"] = False
 
         if len(selected) == 1:
             run, tick = selected[0], keys[past.index(selected[0])]
             field = f"name {tick}"
-            if field not in st.session_state:   # start with the current name, to fix typos quickly
+            if field not in st.session_state:
+                # Start with the current name, to fix typos quickly
                 st.session_state[field] = run.name
             name, button = st.columns([3, 1], vertical_alignment="bottom")
-            name.text_input("New name", key=field, max_chars=runs.MAX_NAME, on_change=hide_pasted_key, args=(field,))
-            button.button("rename", key="rename_run", on_click=handle_rename, args=(run, field, tick))
+            name.text_input(
+                "New name",
+                key=field,
+                max_chars=runs.MAX_NAME,
+                on_change=hide_pasted_key,
+                args=(field,),
+            )
+            button.button(
+                "rename",
+                key="rename_run",
+                on_click=handle_rename,
+                args=(run, field, tick),
+            )
         else:
             st.caption("Tick exactly one run to rename it.")
-            for key in keys:   # forget text that was typed but not saved
+            for key in keys:  # forget text that was typed but not saved
                 st.session_state.pop(f"name {key}", None)
 
         all_ticked = len(selected) == len(past)
         left, right = st.columns(2)
-        left.button("select none" if all_ticked else "select all", key="select_all",
-                    on_click=handle_select_all, args=(keys, not all_ticked))
-        right.button("delete selected", key="delete_selected", disabled=not selected,
-                     on_click=handle_ask_delete, args=(True,))
+        left.button(
+            "select none" if all_ticked else "select all",
+            key="select_all",
+            on_click=handle_select_all,
+            args=(keys, not all_ticked),
+        )
+        right.button(
+            "delete selected",
+            key="delete_selected",
+            disabled=not selected,
+            on_click=handle_ask_delete,
+            args=(True,),
+        )
         if st.session_state.get("asking_delete"):
-            st.warning(f"Delete {len(selected)} run(s) for good? Your spending data stays.")
+            st.warning(
+                f"Delete {len(selected)} run(s) for good? Your spending data "
+                "stays."
+            )
             yes, no = st.columns(2)
-            yes.button("yes, delete", key="confirm_delete", on_click=handle_delete, args=(selected,))
-            no.button("cancel", key="cancel_delete", on_click=handle_ask_delete, args=(False,))
+            yes.button(
+                "yes, delete",
+                key="confirm_delete",
+                on_click=handle_delete,
+                args=(selected,),
+            )
+            no.button(
+                "cancel",
+                key="cancel_delete",
+                on_click=handle_ask_delete,
+                args=(False,),
+            )
 
 
 def past_runs_section():
-    """Draw the newest RUNS_SHOWN finished runs as a table; nothing if there are none."""
+    """Draw the newest RUNS_SHOWN finished runs as a table.
+
+    Draws nothing if there are none.
+    """
     past, skipped = runs.load_runs()
     if skipped:
         st.warning(f"Skipped {skipped} damaged line(s) in data/runs.csv.")
     if not past:
         return
-    # One table row per run. escape: the name is typed text and must not become HTML.
+    # One table row per run. escape: the name is typed text and must not
+    # become HTML.
     rows = "".join(
-        f"<tr><td>{escape(run.name)}</td><td>{run.started.astimezone():%d %b, %H:%M}</td>"
-        f'<td class="num">{format_duration(run.duration)}</td><td class="num">{format_money(run.cost)}</td></tr>'
+        f"<tr><td>{escape(run.name)}</td>"
+        f"<td>{run.started.astimezone():%d %b, %H:%M}</td>"
+        f'<td class="num">{format_duration(run.duration)}</td>'
+        f'<td class="num">{format_money(run.cost)}</td></tr>'
         for run in past[:RUNS_SHOWN]
     )
     st.markdown(
-        f'<div class="card"><div class="lab">Past runs, newest first (last {RUNS_SHOWN})</div>'
-        '<table class="runs"><tr><th>Run</th><th>Started</th><th class="num">Time (h:mm:ss)</th>'
+        '<div class="card"><div class="lab">Past runs, newest first (last '
+        f"{RUNS_SHOWN})</div>"
+        '<table class="runs"><tr><th>Run</th><th>Started</th>'
+        '<th class="num">Time (h:mm:ss)</th>'
         f'<th class="num">Cost</th></tr>{rows}</table></div>',
         unsafe_allow_html=True,
     )
@@ -240,14 +406,17 @@ def past_runs_section():
 
 
 def topup_flag(info):
-    """Draw "top-up needed" at the top of the page when the budget is nearly or fully used."""
+    """Draw "top-up needed" when the budget is (nearly) used up."""
     state = api.topup_state(info)
     if state is None:
         return
     text = "Top-up needed now" if state == "now" else "Top-up needed soon"
     left = format_money(info["limit"] * max(1 - api.share_used(info), 0))
-    st.markdown(f'<div class="note" style="margin-bottom:14px"><b>⚑ {text}</b>: '
-                f'{left} of {format_money(info["limit"])} left.</div>', unsafe_allow_html=True)
+    st.markdown(
+        f'<div class="note" style="margin-bottom:14px"><b>⚑ {text}</b>: '
+        f"{left} of {format_money(info['limit'])} left.</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def pace_sentence(used, time_share, phase):
@@ -266,28 +435,44 @@ def pace_sentence(used, time_share, phase):
 
 
 def handle_save_dates():
-    """Save the two picked dates. Streamlit calls this before it redraws the page."""
+    """Save the two picked dates, before the page is redrawn."""
     try:
-        settings.save_dates(st.session_state["course_start"], st.session_state["course_end"])
+        settings.save_dates(
+            st.session_state["course_start"], st.session_state["course_end"]
+        )
         message = "success", "Course dates saved."
-    except ValueError as err:   # our own messages from settings.py
+    except ValueError as err:  # our own messages from settings.py
         message = "error", str(err)
-    except OSError as err:   # full disk, or the file is open in another program
-        message = "error", f"Could not save the dates ({type(err).__name__}). Check the data folder, then try again."
+    except OSError as err:
+        # Full disk, or the file is open in another program
+        message = (
+            "error",
+            f"Could not save the dates ({type(err).__name__}). "
+            "Check the data folder, then try again.",
+        )
     st.session_state["dates_message"] = message
 
 
 def dates_section(dates):
-    """Draw the closed "course dates" part with two calendar fields and a save button."""
+    """Draw the closed "course dates" part: two dates and "save"."""
     with st.expander("course dates"):
-        # Another tab may have saved new dates. Without this, the fields here would keep
-        # the old ones, and "save" would bring them back.
+        # Another tab may have saved new dates. Without this, the fields
+        # here would keep the old ones, and "save" would bring them
+        # back.
         if st.session_state.get("dates_in_fields", "nothing yet") != dates:
             st.session_state["dates_in_fields"] = dates
-            st.session_state["course_start"], st.session_state["course_end"] = dates or (None, None)
-        first, last, button = st.columns([2, 2, 1], vertical_alignment="bottom")
-        first.date_input("First day", value=None, key="course_start", format="YYYY-MM-DD")
-        last.date_input("Last day", value=None, key="course_end", format="YYYY-MM-DD")
+            start, end = dates or (None, None)
+            st.session_state["course_start"] = start
+            st.session_state["course_end"] = end
+        first, last, button = st.columns(
+            [2, 2, 1], vertical_alignment="bottom"
+        )
+        first.date_input(
+            "First day", value=None, key="course_start", format="YYYY-MM-DD"
+        )
+        last.date_input(
+            "Last day", value=None, key="course_end", format="YYYY-MM-DD"
+        )
         button.button("save", key="save_dates", on_click=handle_save_dates)
         message = st.session_state.get("dates_message")
         if message:
@@ -296,30 +481,56 @@ def dates_section(dates):
 
 
 def pace_section(info, dates, color):
-    """Draw course time and budget as two bars, and say which one is ahead.
+    """Draw course time and budget as bars, and say which is ahead.
 
-    Without dates it asks for them. Without a fixed limit there is no budget to
-    compare, so only the time is shown.
+    Without dates it asks for them. Without a fixed limit there is no
+    budget to compare, so only the time is shown.
     """
     if dates is None:
-        html = '<div style="margin-top:8px; font-size:14px">Set your course dates to compare spending with time.</div>'
+        html = (
+            '<div style="margin-top:8px; font-size:14px">'
+            "Set your course dates to compare spending with time.</div>"
+        )
     else:
-        passed, total, time_share = api.course_progress(*dates)   # *dates: start and end as two arguments
-        html = progress_html("Course time", f"{passed} of {total} days", time_share, THEME["time"])
+        # *dates: start and end as two arguments
+        passed, total, time_share = api.course_progress(*dates)
+        html = progress_html(
+            "Course time",
+            f"{passed} of {total} days",
+            time_share,
+            THEME["time"],
+        )
         used = api.share_used(info)
         if used is not None and not info.get("limit_reset"):
             limit = info["limit"]
-            html += progress_html("Budget used", f"{format_money(used * limit)} of {format_money(limit)}", used, color)
-            sentence = pace_sentence(used, time_share, api.course_phase(*dates))
-            html += f'<div style="margin-top:10px; font-size:14px">{sentence}</div>'
-    st.markdown(f'<div class="card"><div class="lab">Budget pace</div>{html}</div>', unsafe_allow_html=True)
+            html += progress_html(
+                "Budget used",
+                f"{format_money(used * limit)} of {format_money(limit)}",
+                used,
+                color,
+            )
+            sentence = pace_sentence(
+                used, time_share, api.course_phase(*dates)
+            )
+            html += (
+                '<div style="margin-top:10px; font-size:14px">'
+                f"{sentence}</div>"
+            )
+    st.markdown(
+        f'<div class="card"><div class="lab">Budget pace</div>{html}</div>',
+        unsafe_allow_html=True,
+    )
     dates_section(dates)
 
 
-# A fragment is a part of the page that Streamlit can rerun alone, here on a timer.
+# A fragment is a part of the page that Streamlit can rerun alone, here
+# on a timer.
 @st.fragment(run_every=LIVE_SECONDS)
 def main():
-    """Draw the whole page. Reruns every LIVE_SECONDS while the page is open."""
+    """Draw the whole page.
+
+    Reruns every LIVE_SECONDS while the page is open.
+    """
     key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
     if not key:
         st.error("No OPENROUTER_API_KEY found. Put it in .env next to app.py.")
@@ -331,22 +542,33 @@ def main():
     try:
         info, fetched_at = fetch(key)
     except requests.HTTPError as err:
-        st.error(f"OpenRouter said no ({err.response.status_code}). Check the key in .env.")
+        st.error(
+            f"OpenRouter said no ({err.response.status_code}). "
+            "Check the key in .env."
+        )
         st.stop()
     except requests.RequestException as err:
-        # Only the error type: the full text of some errors contains the API key.
-        st.error(f"Could not reach OpenRouter ({type(err).__name__}). Check your connection and the key in .env.")
+        # Only the error type: the full text of some errors contains the
+        # API key.
+        st.error(
+            f"Could not reach OpenRouter ({type(err).__name__}). "
+            "Check your connection and the key in .env."
+        )
         st.stop()
 
-    # Live refresh would add a row every minute, so save only when something changed.
-    # fetched_at (not "now") keeps an answer from just before midnight on its own day.
+    # Live refresh would add a row every minute, so save only when
+    # something changed. fetched_at (not "now") keeps an answer from
+    # just before midnight on its own day.
     key_id = api.key_fingerprint(key)
     snapshots, skipped = api.load_snapshots(key_id)
     if api.should_save(info, snapshots, fetched_at):
         api.save_snapshot(info, key_id, now=fetched_at)
         snapshots, skipped = api.load_snapshots(key_id)
     if skipped:
-        st.warning(f"Skipped {skipped} damaged or future-dated line(s) in data/snapshots.csv.")
+        st.warning(
+            f"Skipped {skipped} damaged or future-dated line(s) in "
+            "data/snapshots.csv."
+        )
 
     usage = info.get("usage", 0) or 0
     limit = info.get("limit")
@@ -359,39 +581,74 @@ def main():
     dates = settings.load_dates()
 
     color = COLORS[level]
-    # Hand the Python colours to the CSS as variables: "bg" becomes --bg, and so on.
-    css_vars = "".join(f"--{name}:{value};" for name, value in (THEME | {"level": color}).items())
-    st.markdown(f"<style>.stApp {{{css_vars}}}</style>" + CSS, unsafe_allow_html=True)
+    # Hand the Python colours to the CSS as variables: "bg" becomes
+    # --bg, and so on.
+    css_vars = "".join(
+        f"--{name}:{value};"
+        for name, value in (THEME | {"level": color}).items()
+    )
+    st.markdown(
+        f"<style>.stApp {{{css_vars}}}</style>" + CSS, unsafe_allow_html=True
+    )
     st.markdown(
         '<div class="k">API usage · personal monitor</div>'
         '<div class="h1">$ openrouter-usage --watch</div>'
-        # Never show info["label"]: it contains the first and last characters of the API key.
-        f'<div class="sub">Updated {fetched_at.astimezone():%d %b %Y, %H:%M:%S} · live, every {LIVE_SECONDS} s</div>',
+        # Never show info["label"]: it contains the first and last
+        # characters of the API key.
+        '<div class="sub">Updated '
+        f"{fetched_at.astimezone():%d %b %Y, %H:%M:%S} · live, every "
+        f"{LIVE_SECONDS} s</div>",
         unsafe_allow_html=True,
     )
 
     topup_flag(info)
 
-    # The all-time total comes first: unlike "Today", it never resets at midnight UTC.
-    # "/ limit" is left out when the limit resets, because the total never does.
+    # The all-time total comes first: unlike "Today", it never resets at
+    # midnight UTC. "/ limit" is left out when the limit resets, because
+    # the total never does.
     fixed_limit = limit is not None and not info.get("limit_reset")
-    total_text = format_money(usage) + (f" / {format_money(limit)}" if fixed_limit else "")
-    st.markdown(card("Used in total", total_text, THEME["total"]), unsafe_allow_html=True)
+    total_text = format_money(usage) + (
+        f" / {format_money(limit)}" if fixed_limit else ""
+    )
+    st.markdown(
+        card("Used in total", total_text, THEME["total"]),
+        unsafe_allow_html=True,
+    )
 
     left, right = st.columns([1, 2])
     with left:
         if limit is not None:
-            st.markdown(f'<div class="card" style="text-align:center">{gauge_svg(used_share, limit, level)}</div>',
-                        unsafe_allow_html=True)
+            gauge = gauge_svg(used_share, limit, level)
+            st.markdown(
+                f'<div class="card" style="text-align:center">{gauge}</div>',
+                unsafe_allow_html=True,
+            )
         else:
             st.markdown(card("Limit", "none set"), unsafe_allow_html=True)
     with right:
         a, b = st.columns(2)
         rem_text = format_money(remaining) if remaining is not None else "∞"
         a.markdown(card("Remaining", rem_text, color), unsafe_allow_html=True)
-        b.markdown(card("Today", format_money(info.get('usage_daily')), THEME["day"]), unsafe_allow_html=True)
-        a.markdown(card("This week", format_money(info.get('usage_weekly')), THEME["week"]), unsafe_allow_html=True)
-        b.markdown(card("This month", format_money(info.get('usage_monthly')), THEME["month"]), unsafe_allow_html=True)
+        b.markdown(
+            card("Today", format_money(info.get("usage_daily")), THEME["day"]),
+            unsafe_allow_html=True,
+        )
+        a.markdown(
+            card(
+                "This week",
+                format_money(info.get("usage_weekly")),
+                THEME["week"],
+            ),
+            unsafe_allow_html=True,
+        )
+        b.markdown(
+            card(
+                "This month",
+                format_money(info.get("usage_monthly")),
+                THEME["month"],
+            ),
+            unsafe_allow_html=True,
+        )
 
     pace_section(info, dates, color)
     run_section(key, usage)
@@ -399,23 +656,39 @@ def main():
 
     st.markdown(
         '<div class="card"><div class="lab" style="margin-bottom:10px">'
-        'Daily spend, last 14 days (from your saved snapshots; pale = estimated, grey = no data)</div>'
-        f'{bars_svg(per_day, avg)}</div>',
+        "Daily spend, last 14 days (from your saved snapshots; "
+        "pale = estimated, grey = no data)</div>"
+        f"{bars_svg(per_day, avg)}</div>",
         unsafe_allow_html=True,
     )
 
     if days_left is None:
-        text = "Runway: no limit on this key, or no spending in the days measured."
+        text = (
+            "Runway: no limit on this key, "
+            "or no spending in the days measured."
+        )
     elif days_left == 0 and remaining <= 0:
         text = "Runway: <b>the limit is used up</b>."
     else:
-        lasts = (f"about <b>{days_left} days</b> (until about {empty_on:%d %b %Y})" if empty_on
-                 else "<b>more than 10 years</b>")
-        text = (f"Runway: at <b>{format_money(avg)}/day</b> ({avg_source}) your {format_money(remaining)} lasts {lasts}.")
+        lasts = (
+            f"about <b>{days_left} days</b> (until about {empty_on:%d %b %Y})"
+            if empty_on
+            else "<b>more than 10 years</b>"
+        )
+        text = (
+            f"Runway: at <b>{format_money(avg)}/day</b> ({avg_source}) "
+            f"your {format_money(remaining)} lasts {lasts}."
+        )
         if dates and api.course_phase(*dates) != "after":
-            verdict = "enough for the course ✓" if empty_on is None or empty_on >= dates.end else "runs out BEFORE the course ends"
+            verdict = (
+                "enough for the course ✓"
+                if empty_on is None or empty_on >= dates.end
+                else "runs out BEFORE the course ends"
+            )
             text += f" Course ends {dates.end:%d %b %Y}: <b>{verdict}</b>."
-    text += f" Turns amber at {api.AMBER_AT:.0%} used, red at {api.RED_AT:.0%}."
+    text += (
+        f" Turns amber at {api.AMBER_AT:.0%} used, red at {api.RED_AT:.0%}."
+    )
     st.markdown(f'<div class="note">{text}</div>', unsafe_allow_html=True)
 
 

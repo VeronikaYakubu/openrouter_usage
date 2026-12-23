@@ -16,5 +16,18 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    "ruff>=0.17.8",
 ]
 
+# PEP 8: "uv run ruff format" sets the layout, "uv run ruff check" reports the rest.
+[tool.ruff]
+line-length = 79
+# Not py314: that would remove the brackets in "except (A, B):".
+target-version = "py313"
+
+[tool.ruff.lint]
+# E, W: PEP 8 style; F: unused or missing names; I: import order; N: naming
+select = ["E", "W", "F", "I", "N"]
+
+[tool.ruff.lint.pycodestyle]
+max-doc-length = 72   # comments and docstrings

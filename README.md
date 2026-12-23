@@ -1,16 +1,64 @@
-# openrouter_usage
+<div align="center">
 
-A small dark Streamlit page that shows how much of your OpenRouter key you have used, how fast you are spending, how long the credit lasts, and what a single run of your own app costs.
+# $ openrouter-usage --watch
 
-It runs on your computer with your own key. The key is sent only to OpenRouter, and your usage log stays on your computer.
+**See what your OpenRouter key spends, how long the credit lasts, and what each run of your app costs.**
+
+[![tests](https://github.com/VeronikaYakubu/openrouter_usage/actions/workflows/tests.yml/badge.svg)](https://github.com/VeronikaYakubu/openrouter_usage/actions/workflows/tests.yml)
+![Python 3.14](https://img.shields.io/badge/python-3.14-338CED)
+![Streamlit](https://img.shields.io/badge/built%20with-Streamlit-E24D8B)
+[![License: MIT](https://img.shields.io/badge/license-MIT-9887EF)](LICENSE)
+
+[Quick start](#quick-start) · [What you get](#what-you-get) · [Privacy](#privacy) · [Contribute](#contribute) · [How it works](#design)
+
+<img src="docs/images/overview.png" width="820" alt="The page: $3.39 of $10.00 used, a gauge at 34%, cards for remaining, today, this week and this month, and two bars comparing budget with course time">
+
+<sub>All pictures show sample data.</sub>
+
+</div>
+
+## Why
+
+One call to a language model often costs less than a cent, so it is hard to notice where the money goes. This page shows even the tiny amounts, keeps the daily history that OpenRouter doesn't offer for a key, and tells you early when the credit won't last.
+
+It runs on your own computer, with your own key.
+
+## What you get
+
+| | |
+|---|---|
+| 🔴 **Live numbers** | Total, today, this week, this month and what is left. Refreshes every 60 s. |
+| 🧾 **Cost per run** | Press Start, use your app, press Stop: that's what it cost. |
+| 🐢 **Budget pace** | Is your money moving faster than your course? |
+| 📊 **Daily spending** | The last 14 days, with your average. |
+| ⏳ **Runway** | How many days the credit lasts, and whether that is enough. |
+| 🚩 **Top-up flag** | A warning from 80% used, before your app stops working. |
+
+### What did that run cost?
+
+Compare two models or two prompts with real numbers. Finished runs stay in a list, where you can rename or delete them.
+
+<img src="docs/images/runs.png" width="820" alt="A list of five finished runs with start, duration and cost, for example a chat app with a small model for $0.02 and with a large model for $0.24">
+
+### Where does the money go?
+
+A bar for each day, your average, and how long the rest will last. Pale bars are estimates for days when the app was closed.
+
+<img src="docs/images/daily-spend.png" width="820" alt="Bar chart of daily spending over 14 days with an average of $0.21 per day, and a line saying the credit lasts about 31 days">
+
+### When do I need more credit?
+
+The page turns amber from 80% used and red from 95%.
+
+<img src="docs/images/top-up.png" width="820" alt="The page in amber: a flag says top-up needed soon, $1.40 of $10.00 left, and the gauge shows 86%">
 
 ## Quick start
 
-You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which also installs the right Python version.
+You need [Git](https://git-scm.com), [uv](https://docs.astral.sh/uv/) (it also installs the right Python version) and an OpenRouter key.
 
 1. Get the code and open its folder:
    ```
-   git clone <address of this repository>
+   git clone https://github.com/VeronikaYakubu/openrouter_usage.git
    cd openrouter_usage
    ```
 2. Create your settings file, then open `.env` in an editor and put your key after `OPENROUTER_API_KEY=`:
@@ -23,13 +71,24 @@ You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which 
    ```
 4. Open http://localhost:8501. To stop the app, press `Ctrl+C` in the terminal.
 
-**Course dates:** open "course dates" on the page and pick the first and last day of your batch. The page then compares your spending with the course time.
+Then open "course dates" on the page and pick your first and last day, so that it can compare your spending with the time.
 
-**What did a run cost?** Type a name, press Start, use your own app with the same key, then press Stop.
+## Privacy
 
-**Never share your key**, and never put it in a commit, an issue or a screenshot.
+- **Your key** stays in `.env`, which Git ignores. It is sent only to OpenRouter.
+- **Your spending** stays in the `data/` folder on your computer. Git ignores it too.
+- **Only you can open the page:** it answers only on your own computer, not on the network.
+- **Made for screenshots:** the page itself never displays your key. If you paste a key into a name field by mistake, it is hidden as soon as you leave the field. Your spending and run names are visible.
 
-**Want to add something?** Pick one of the [ideas](IDEAS.md), or bring your own, and see [CONTRIBUTING.md](CONTRIBUTING.md).
+**Never share your key**, and never put it in a commit, an issue, a chat or a screenshot. Take a quick look at the picture before you share it.
+
+## Contribute
+
+New features, fixes and questions are welcome. Pick one of the [ideas](IDEAS.md) or bring your own, and see [CONTRIBUTING.md](CONTRIBUTING.md) for the steps. The tests need no key and no internet.
+
+---
+
+# For developers
 
 ## Design
 
@@ -53,6 +112,9 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 
 ## Files
 
+<details>
+<summary>Show what each file does</summary>
+
 | File | What it does |
 |---|---|
 | `usage_api.py` | Calls OpenRouter, keeps the snapshot log, does the maths |
@@ -70,14 +132,21 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `test_snapshot.py` | Tests of the automatic snapshot (no network) |
 | `test_runs.py` | Tests of the run cost (no network) |
 | `test_settings.py` | Tests of the course dates (no network) |
-| `.streamlit/config.toml` | Dark terminal theme |
+| `.streamlit/config.toml` | Dark terminal theme and font |
+| `static/` | The font JetBrains Mono, with its own license |
+| `docs/images/` | README pictures, made with sample data |
 | `data/snapshots.csv` | Your usage log (created on first run, not committed) |
 | `data/last_snapshot.log` | One line: what the last automatic snapshot did (not committed) |
 | `data/current_run.json` | The open run; exists only between Start and Stop (not committed) |
 | `data/runs.csv` | Finished runs (not committed) |
 | `data/settings.json` | Your course dates (not committed) |
 
+</details>
+
 ## Function contracts
+
+<details>
+<summary>Show what goes into and comes out of each function</summary>
 
 | Function | In | Out | Does NOT do |
 |---|---|---|---|
@@ -111,6 +180,8 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
 | `format_duration(duration)` | a timedelta | text such as `0:05:12` | show fractions of a second |
 
+</details>
+
 ## Run
 
 ```
@@ -118,15 +189,20 @@ cd openrouter_usage
 uv run streamlit run app.py        # http://localhost:8501
 uv run python snapshot.py         # save one snapshot by hand
 uv run pytest                      # tests
+uv run ruff format                 # set the layout of the code (PEP 8)
+uv run ruff check                  # report what else breaks PEP 8
 ```
 
 Needs `.env` with `OPENROUTER_API_KEY=...` (never committed). The course dates are set on the page.
 
 ## Linux, macOS and Windows
 
+<details>
+<summary>Show the setup for each system and the automatic snapshot</summary>
+
 The Python code is the same everywhere. On a new computer: install uv, copy the project, create `.env`, run `uv sync`. `.venv` can't be copied between systems, and each computer keeps its own log in `data/`.
 
-Only the automatic snapshot needs a hook that fits the terminal. Adjust the folder if the project is somewhere else.
+Only the automatic snapshot needs a hook that fits the terminal. Replace `path/to` with the place where you put the project.
 
 **Linux / WSL** (`~/.bash_aliases`) and **macOS** (`~/.zshrc`):
 
@@ -155,6 +231,8 @@ if (Test-Path $py) {
 
 Status: written for WSL first. The macOS and Windows hooks have not been tried on a real machine yet.
 
+</details>
+
 ## Known limits
 
 - The chart can only estimate which day money was spent on when the app was closed for several days.
@@ -167,6 +245,12 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 ## Design log (newest first)
 
+<details>
+<summary>Show all changes</summary>
+
+- **2026-12-23:** code formatted to PEP 8 with `ruff` (79 characters per line, 72 for comments).
+- **2026-12-23:** JetBrains Mono for the whole page. The font files are in the project, so opening the page contacts no font service.
+- **2026-12-23:** new start of the README with pictures (sample data), and no personal details in examples and tests.
 - **2026-12-23:** `CONTRIBUTING.md`, `IDEAS.md` and automatic tests on three systems.
 - **2026-12-23:** budget pace (money used compared with course time) and a "Top-up needed soon" flag. The course dates are picked on the page, so every batch can use its own; `BATCH_END` in `.env` is no longer used.
 - **2026-12-23:** a finished run can be renamed under "manage runs".
@@ -186,6 +270,8 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 - **2026-12-23:** amounts under one cent show 4 decimals (they were rounded to $0.00), and a new "Used in total" card shows all-time usage.
 - **2026-12-16:** first version: OpenRouter `/key`, CSV snapshot log, gauge + daily bars + runway, terminal theme (look B).
 
+</details>
+
 ## License
 
-MIT, see [LICENSE](LICENSE): use, change and share it, but keep the copyright notice.
+MIT, see [LICENSE](LICENSE): use, change and share it, but keep the copyright notice. The font JetBrains Mono in `static/` has its own license, the [SIL Open Font License](static/JetBrainsMono-LICENSE.txt).

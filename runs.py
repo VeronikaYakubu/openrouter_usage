@@ -1,7 +1,10 @@
-"""Logic: measure what one run cost, from the key's all-time total before and after.
+"""Logic: measure what one run cost.
 
-No API calls and no Streamlit in here: the caller passes in the total and the time.
+Cost = the key's all-time total after the run minus the total before.
+No API calls and no Streamlit in here: the caller passes in the total
+and the time.
 """
+
 import csv
 import io
 import json
@@ -11,14 +14,15 @@ from pathlib import Path
 from typing import NamedTuple
 
 DATA_DIR = Path(__file__).parent / "data"
-OPEN_RUN_FILE = "current_run.json"   # exists only between Start and Stop
+OPEN_RUN_FILE = "current_run.json"  # exists only between Start and Stop
 RUNS_FILE = "runs.csv"
 RUN_FIELDS = ["name", "started_utc", "finished_utc", "cost"]
-MAX_NAME = 200   # characters; stops a whole prompt pasted by mistake
+MAX_NAME = 200  # characters; stops a whole prompt pasted by mistake
 
 
 class Run(NamedTuple):
     """One finished run. cost is in $."""
+
     name: str
     started: datetime
     finished: datetime
@@ -30,26 +34,38 @@ class Run(NamedTuple):
         return self.finished - self.started
 
 
-# What must never appear on the page, even if someone pastes it as a run name.
-SECRET = re.compile(r"""
-      sk-(?:or-v|ant-[a-z]+)\d[\w.…*-]*              # OpenRouter or Anthropic key, even glued to a word
-    | (?<![a-z0-9])sk-(?:or|ant|proj)-[\w.…*-]+      # other forms; not inside words like "task-or-"
-    | (?<![a-z0-9])sk-[\w-]*(?:\.{3}|…)[\w-]*        # any shortened sk- key
-    | (?:AIza|gsk_|ghp_|github_pat_|hf_)[\w-]{16,}   # Google, Groq, GitHub, Hugging Face
-    | [\w-]*(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{20,}[\w-]*   # 20+ letters and digits without a break
-    | [0-9a-f]{3,}(?:\.{3}|…)[0-9a-f]{3,}            # a shortened key without its start
-    | [0-9a-f]{24,}                                  # a long code: a key without its start
-    | (?<![a-z0-9])k_[0-9a-f]{8}                     # our own key fingerprint
-""", re.VERBOSE | re.IGNORECASE)
+# What must never appear on the page, even if someone pastes it as a run
+# name.
+SECRET = re.compile(
+    r"""
+    # OpenRouter or Anthropic key, even glued to a word
+      sk-(?:or-v|ant-[a-z]+)\d[\w.…*-]*
+    # other forms; not inside words like "task-or-"
+    | (?<![a-z0-9])sk-(?:or|ant|proj)-[\w.…*-]+
+    # any shortened sk- key
+    | (?<![a-z0-9])sk-[\w-]*(?:\.{3}|…)[\w-]*
+    # Google, Groq, GitHub, Hugging Face
+    | (?:AIza|gsk_|ghp_|github_pat_|hf_)[\w-]{16,}
+    # 20+ letters and digits without a break
+    | [\w-]*(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{20,}[\w-]*
+    # a shortened key without its start
+    | [0-9a-f]{3,}(?:\.{3}|…)[0-9a-f]{3,}
+    # a long code: a key without its start
+    | [0-9a-f]{24,}
+    # our own key fingerprint
+    | (?<![a-z0-9])k_[0-9a-f]{8}
+""",
+    re.VERBOSE | re.IGNORECASE,
+)
 
 
 def hide_secrets(text):
     """Replace everything that looks like an API key, or a part of one.
 
-    In: any text. Out: the same text with "[hidden key]" in those places.
-    Words such as "task-scheduler" stay as they are, but a very long word with a
-    digit in it is hidden too: better one name too many. Does NOT recognise very
-    short pieces of a key.
+    In: any text. Out: the same text with "[hidden key]" in those
+    places. Words such as "task-scheduler" stay as they are, but a very
+    long word with a digit in it is hidden too: better one name too
+    many. Does NOT recognise very short pieces of a key.
     """
     return SECRET.sub("[hidden key]", text)
 
@@ -57,8 +73,9 @@ def hide_secrets(text):
 def clean_name(text):
     """Make typed text safe to save as a run name.
 
-    Out: without secrets, at most MAX_NAME characters, "unnamed run" if empty.
-    The limit matters: Python's csv reader refuses fields over 131,072 characters.
+    Out: without secrets, at most MAX_NAME characters, "unnamed run" if
+    empty. The limit matters: Python's csv reader refuses fields over
+    131,072 characters.
     """
     return hide_secrets(text.strip())[:MAX_NAME] or "unnamed run"
 
@@ -67,8 +84,9 @@ def write_in_one_step(path, content):
     """Replace a file's content so that it is never half-written.
 
     In: the path and the full new content as bytes.
-    How: write a temporary file, then rename it over the old one. A crash leaves
-    either the old file or the new one. Does NOT keep a copy of the old content.
+    How: write a temporary file, then rename it over the old one. A
+    crash leaves either the old file or the new one. Does NOT keep a
+    copy of the old content.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
@@ -82,22 +100,30 @@ def append_run(run, path):
     Copies the old rows as raw bytes, so it never changes them.
     """
     old = path.read_bytes() if path.exists() else b""
-    if old and not old.endswith(b"\n"):   # last line cut off: don't glue the new row onto it
+    if old and not old.endswith(b"\n"):
+        # Last line cut off: don't glue the new row onto it
         old += b"\n"
     text = io.StringIO(newline="")
     writer = csv.writer(text)
     if not old:
         writer.writerow(RUN_FIELDS)
-    writer.writerow([run.name, run.started.isoformat(timespec="seconds"),
-                     run.finished.isoformat(timespec="seconds"), run.cost])
+    writer.writerow(
+        [
+            run.name,
+            run.started.isoformat(timespec="seconds"),
+            run.finished.isoformat(timespec="seconds"),
+            run.cost,
+        ]
+    )
     write_in_one_step(path, old + text.getvalue().encode("utf-8"))
 
 
 def open_run(data_dir=DATA_DIR):
     """Return the run that was started but not stopped yet.
 
-    Out: a dict with name, started (datetime), usage ($) and key_id, or None.
-    A damaged file also gives None: without the starting total there is no cost.
+    Out: a dict with name, started (datetime), usage ($) and key_id, or
+    None. A damaged file also gives None: without the starting total
+    there is no cost.
     Does NOT delete or change the file.
     """
     path = data_dir / OPEN_RUN_FILE
@@ -106,31 +132,39 @@ def open_run(data_dir=DATA_DIR):
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         return {
-            "name": hide_secrets(saved["name"]),   # may be older than hide_secrets
+            # May be older than hide_secrets
+            "name": hide_secrets(saved["name"]),
             "started": datetime.fromisoformat(saved["started_utc"]),
             "usage": float(saved["usage"]),
-            "key_id": saved.get("key_id"),   # None if started before fingerprints existed
+            # None if started before fingerprints existed
+            "key_id": saved.get("key_id"),
         }
-    except (KeyError, TypeError, ValueError):   # broken JSON is a ValueError too
+    except (KeyError, TypeError, ValueError):
+        # Broken JSON is a ValueError too
         return None
 
 
 def start_run(name, usage, key_id, now, data_dir=DATA_DIR):
     """Remember the total at the start of a run.
 
-    In: a short name, the all-time total in $, the key fingerprint, the UTC time.
-    Raises ValueError if a run is already open, so its start is never lost.
+    In: a short name, the all-time total in $, the key fingerprint, the
+    UTC time.
+    Raises ValueError if a run is already open, so its start is never
+    lost.
     Does NOT call the API.
     """
     if open_run(data_dir):
         raise ValueError("A run is already open. Stop it first.")
-    # Saved in a file, not in memory, so a page reload or restart keeps the run.
-    text = json.dumps({
-        "name": clean_name(name),
-        "started_utc": now.isoformat(timespec="seconds"),
-        "usage": usage,
-        "key_id": key_id,
-    })
+    # Saved in a file, not in memory, so a page reload or restart keeps
+    # the run.
+    text = json.dumps(
+        {
+            "name": clean_name(name),
+            "started_utc": now.isoformat(timespec="seconds"),
+            "usage": usage,
+            "key_id": key_id,
+        }
+    )
     write_in_one_step(data_dir / OPEN_RUN_FILE, text.encode("utf-8"))
 
 
@@ -138,30 +172,40 @@ def finish_run(usage, key_id, now, data_dir=DATA_DIR):
     """Close the open run, add it to the log and return it as a Run.
 
     In: the all-time total in $, the key fingerprint and the UTC time.
-    Raises ValueError if no run is open, if it was started with another API key (the
-    run stays open), or if the total went down (the run is dropped: its cost is
-    unknowable).
-    Does NOT call the API, and can't tell apart two apps using the same key.
+    Raises ValueError if no run is open, if it was started with another
+    API key (the run stays open), or if the total went down (the run is
+    dropped: its cost is unknowable).
+    Does NOT call the API, and can't tell apart two apps using the same
+    key.
     """
     start = open_run(data_dir)
     if start is None:
         raise ValueError("No run is open.")
-    # If the program stopped between saving the row and deleting the open run, the
-    # run is already in the log: return that row instead of adding it again.
+    # If the program stopped between saving the row and deleting the
+    # open run, the run is already in the log: return that row instead
+    # of adding it again.
     past, _ = load_runs(data_dir)
     for run in past:
-        if run.started == start["started"]:   # not the name: it can be changed
+        if run.started == start["started"]:  # not the name: it can be changed
             (data_dir / OPEN_RUN_FILE).unlink()
             return run
 
-    if start["key_id"] not in (None, key_id):   # two keys have two unrelated totals
-        raise ValueError("This run was started with another API key. Put that key back to finish it, or discard the run.")
+    if start["key_id"] not in (None, key_id):
+        # Two keys have two unrelated totals
+        raise ValueError(
+            "This run was started with another API key. "
+            "Put that key back to finish it, or discard the run."
+        )
 
-    # Subtracting decimals leaves tiny noise (0.3 - 0.1 = 0.19999999999999998).
+    # Subtracting decimals leaves tiny noise (0.3 - 0.1 =
+    # 0.19999999999999998).
     cost = round(usage - start["usage"], 10)
     if cost < 0:
         (data_dir / OPEN_RUN_FILE).unlink()
-        raise ValueError("The total went down during this run, so its cost is unknown. The run was dropped.")
+        raise ValueError(
+            "The total went down during this run, so its cost is unknown. "
+            "The run was dropped."
+        )
 
     run = Run(start["name"], start["started"], now, cost)
     append_run(run, data_dir / RUNS_FILE)
@@ -170,13 +214,12 @@ def finish_run(usage, key_id, now, data_dir=DATA_DIR):
     return run
 
 
-
-
 def discard_run(run, data_dir=DATA_DIR):
-    """Delete the open run without logging it, but only if it is still `run`.
+    """Delete the open run without logging it, if it is still `run`.
 
     In: the run as open_run returned it. Out: True if it was deleted.
-    Another browser tab may have started a new run since; that one is NOT touched.
+    Another browser tab may have started a new run since; that one is
+    NOT touched.
     """
     if run is None or open_run(data_dir) != run:
         return False
@@ -185,52 +228,68 @@ def discard_run(run, data_dir=DATA_DIR):
 
 
 def parse_run(row):
-    """Turn one line of the log (a list of texts) into a Run, or None if it is damaged."""
+    """Turn one line of the log into a Run, or None if damaged.
+
+    In: the line as a list of texts.
+    """
     try:
         name, started, finished, cost = row[:4]
-        return Run(hide_secrets(name), datetime.fromisoformat(started), datetime.fromisoformat(finished), float(cost))
-    except ValueError:   # too few columns, or text that isn't a date/number
+        return Run(
+            hide_secrets(name),
+            datetime.fromisoformat(started),
+            datetime.fromisoformat(finished),
+            float(cost),
+        )
+    except ValueError:  # too few columns, or text that isn't a date/number
         return None
 
 
 def load_runs(data_dir=DATA_DIR):
     """Read the log of finished runs.
 
-    Out: (list of Run, newest first; number of damaged lines that were skipped).
+    Out: (list of Run, newest first; number of damaged lines that were
+    skipped).
     Does NOT repair or change the file.
     """
     path = data_dir / RUNS_FILE
     if not path.exists():
         return [], 0
     runs, skipped = [], 0
-    # errors="replace": a file saved by Excel in another encoding shows a wrong letter, not a crash.
+    # errors="replace": a file saved by Excel in another encoding shows
+    # a wrong letter, not a crash.
     with path.open(newline="", encoding="utf-8", errors="replace") as f:
         for row in csv.reader(f):
-            if not row or row[1:2] == ["started_utc"]:   # an empty line or the header
+            if not row or row[1:2] == ["started_utc"]:
+                # An empty line or the header
                 continue
             run = parse_run(row)
             if run:
                 runs.append(run)
             else:
                 skipped += 1
-    return runs[::-1], skipped   # [::-1] reverses the list: the file is oldest first
+    # [::-1] reverses the list: the file is oldest first
+    return runs[::-1], skipped
 
 
 def rewrite_log(selected, change, data_dir):
-    """Write the log again, with the selected runs changed. Used by delete and rename.
+    """Write the log again, with the selected runs changed.
 
-    In: the runs, as load_runs returned them; change, a function that gets the line of
-    a selected run (a list of texts) and returns the new line, or None to drop it.
+    Used by delete and rename.
+    In: the runs, as load_runs returned them; change, a function that
+    gets the line of a selected run (a list of texts) and returns the
+    new line, or None to drop it.
     Out: how many lines were selected.
-    Keeps every other line exactly, damaged ones too. If a run is in the file twice,
-    both lines are changed.
+    Keeps every other line exactly, damaged ones too. If a run is in the
+    file twice, both lines are changed.
     """
     path = data_dir / RUNS_FILE
     if not path.exists():
         return 0
-    # Only one run can be open at a time, so its start and end identify it.
+    # Only one run can be open at a time, so its start and end identify
+    # it.
     wanted = {(run.started, run.finished) for run in selected}
-    # surrogateescape keeps bytes that are not valid UTF-8, so they are written back unchanged.
+    # surrogateescape keeps bytes that are not valid UTF-8, so they are
+    # written back unchanged.
     old = path.read_bytes().decode("utf-8", errors="surrogateescape")
     lines, count = [], 0
     for row in csv.reader(io.StringIO(old, newline="")):
@@ -243,7 +302,9 @@ def rewrite_log(selected, change, data_dir):
     if count:
         text = io.StringIO(newline="")
         csv.writer(text).writerows(lines)
-        write_in_one_step(path, text.getvalue().encode("utf-8", errors="surrogateescape"))
+        write_in_one_step(
+            path, text.getvalue().encode("utf-8", errors="surrogateescape")
+        )
     return count
 
 
@@ -259,9 +320,11 @@ def delete_runs(selected, data_dir=DATA_DIR):
 def rename_run(run, new_name, data_dir=DATA_DIR):
     """Give a finished run another name.
 
-    In: the run and the new name; an empty one becomes "unnamed run", as in start_run.
+    In: the run and the new name; an empty one becomes "unnamed run", as
+    in start_run.
     Out: True if renamed, False if the run is no longer in the log.
     Does NOT change its times or cost.
     """
     name = clean_name(new_name)
-    return rewrite_log([run], lambda row: [name, *row[1:]], data_dir) > 0   # *row[1:]: all other columns
+    # *row[1:]: all other columns
+    return rewrite_log([run], lambda row: [name, *row[1:]], data_dir) > 0

@@ -5,7 +5,18 @@ backgroundColor = "#0F1117"
 secondaryBackgroundColor = "#181A20"
 textColor = "#E8EAF0"
 primaryColor = "#9887EF"
-font = "monospace"
+# The font files are in static/, so opening the page contacts no font service.
+font = "'JetBrains Mono', monospace"
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/JetBrainsMono-Regular.woff2"
+weight = 400
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/JetBrainsMono-Bold.woff2"
+weight = 700
 
 [client]
 toolbarMode = "minimal"
@@ -15,3 +26,5 @@ showErrorDetails = "type"
 [server]
 # Only this computer can open the page. Without it, others on the same Wi-Fi could too.
 address = "localhost"
+# Serves the font files in static/. Never put anything private there.
+enableStaticServing = true

@@ -1,8 +1,10 @@
 """Glue: save one snapshot without opening the page, then exit.
 
-Can be started in the background whenever a terminal opens (see README.md).
+Can be started in the background whenever a terminal opens (see
+README.md).
 By hand:  uv run python snapshot.py
 """
+
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,12 +24,14 @@ def take_snapshot(api_key):
     """
     if not api_key:
         return "No OPENROUTER_API_KEY found in .env."
-    # Time first, as in app.py: an answer from around midnight must not count for the new day.
+    # Time first, as in app.py: an answer from around midnight must not
+    # count for the new day.
     asked_at = datetime.now(timezone.utc)
     try:
         info = api.get_key_info(api_key)
     except requests.RequestException as err:
-        # Only the error type: the full text of some errors contains the API key.
+        # Only the error type: the full text of some errors contains the
+        # API key.
         return f"Failed: {type(err).__name__}"
     key_id = api.key_fingerprint(api_key)
     snapshots, _ = api.load_snapshots(key_id)
@@ -38,7 +42,8 @@ def take_snapshot(api_key):
 
 
 if __name__ == "__main__":
-    # Full path to .env, because a new terminal starts in another folder.
+    # Full path to .env, because a new terminal starts in another
+    # folder.
     load_dotenv(Path(__file__).parent / ".env")
     message = take_snapshot((os.getenv("OPENROUTER_API_KEY") or "").strip())
     print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {message}")

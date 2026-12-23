@@ -1,4 +1,8 @@
-"""Run with:  uv run pytest   (runs are written to a temporary folder, no network)"""
+"""Tests of the run cost, in a temporary folder (no network).
+
+Run with:  uv run pytest
+"""
+
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -8,12 +12,18 @@ import runs
 
 START = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
 STOP = START + timedelta(minutes=5)
+# A run saved by Excel in an old Windows encoding, and a damaged line
+ODD_LINES = (
+    "Übung,2026-12-20T12:00:00+00:00,2026-12-20T12:05:00+00:00,0.5\r\n"
+    "cut off,2026-12-\r\n"
+).encode("cp1252")
 
 
 def test_cost_and_duration_of_a_run(tmp_path):
     runs.start_run("interview app", 0.1, "k_aaaaaaaa", START, tmp_path)
     run = runs.finish_run(0.3, "k_aaaaaaaa", STOP, tmp_path)
-    assert run == runs.Run("interview app", START, STOP, 0.2)   # 0.2 exactly, no decimal noise
+    # 0.2 exactly, no decimal noise
+    assert run == runs.Run("interview app", START, STOP, 0.2)
     assert run.duration == timedelta(minutes=5)
     assert runs.open_run(tmp_path) is None
 
@@ -22,7 +32,12 @@ def test_second_start_is_refused_and_keeps_the_first(tmp_path):
     runs.start_run("first", 1.0, "k_aaaaaaaa", START, tmp_path)
     with pytest.raises(ValueError, match="already open"):
         runs.start_run("second", 2.0, "k_aaaaaaaa", STOP, tmp_path)
-    assert runs.open_run(tmp_path) == {"name": "first", "started": START, "usage": 1.0, "key_id": "k_aaaaaaaa"}
+    assert runs.open_run(tmp_path) == {
+        "name": "first",
+        "started": START,
+        "usage": 1.0,
+        "key_id": "k_aaaaaaaa",
+    }
 
 
 def test_stop_without_start_is_refused(tmp_path):
@@ -30,7 +45,9 @@ def test_stop_without_start_is_refused(tmp_path):
         runs.finish_run(1.0, "k_aaaaaaaa", STOP, tmp_path)
 
 
-def test_falling_total_drops_the_run_instead_of_saving_a_negative_cost(tmp_path):
+def test_falling_total_drops_the_run_instead_of_saving_a_negative_cost(
+    tmp_path,
+):
     runs.start_run("quiz", 5.0, "k_aaaaaaaa", START, tmp_path)
     with pytest.raises(ValueError, match="went down"):
         runs.finish_run(0.0, "k_aaaaaaaa", STOP, tmp_path)
@@ -66,15 +83,19 @@ def test_stop_after_a_crash_does_not_log_the_run_twice(tmp_path):
     open_file = tmp_path / runs.OPEN_RUN_FILE
     saved = open_file.read_bytes()
     first = runs.finish_run(1.5, "k_aaaaaaaa", STOP, tmp_path)
-    open_file.write_bytes(saved)   # as if the program stopped before deleting it
-    again = runs.finish_run(9.0, "k_aaaaaaaa", STOP + timedelta(hours=1), tmp_path)
+    # As if the program stopped before deleting it
+    open_file.write_bytes(saved)
+    again = runs.finish_run(
+        9.0, "k_aaaaaaaa", STOP + timedelta(hours=1), tmp_path
+    )
     assert again == first
     assert runs.load_runs(tmp_path) == ([first], 0)
     assert runs.open_run(tmp_path) is None
 
 
 def test_new_row_is_not_glued_onto_a_cut_off_line(tmp_path):
-    (tmp_path / runs.RUNS_FILE).write_text("quiz,2026-12-2")   # no line break at the end
+    # No line break at the end
+    (tmp_path / runs.RUNS_FILE).write_text("quiz,2026-12-2")
     runs.start_run("next", 1.0, "k_aaaaaaaa", START, tmp_path)
     run = runs.finish_run(1.5, "k_aaaaaaaa", STOP, tmp_path)
     assert runs.load_runs(tmp_path) == ([run], 1)
@@ -88,6 +109,7 @@ def test_failed_write_keeps_the_log_and_the_open_run(tmp_path, monkeypatch):
 
     def disk_full(self, content):
         raise OSError("disk full")
+
     monkeypatch.setattr(runs.Path, "write_bytes", disk_full)
     with pytest.raises(OSError):
         runs.finish_run(2.0, "k_aaaaaaaa", STOP, tmp_path)
@@ -99,7 +121,11 @@ def test_log_saved_in_a_windows_encoding_still_loads(tmp_path):
     row = "Übung,2026-12-23T12:00:00+00:00,2026-12-23T12:05:00+00:00,0.5\n"
     (tmp_path / runs.RUNS_FILE).write_bytes(row.encode("cp1252"))
     loaded, skipped = runs.load_runs(tmp_path)
-    assert loaded[0].name.endswith("bung") and loaded[0].cost == 0.5 and skipped == 0
+    assert (
+        loaded[0].name.endswith("bung")
+        and loaded[0].cost == 0.5
+        and skipped == 0
+    )
 
 
 def test_another_key_keeps_the_run_until_the_first_key_is_back(tmp_path):
@@ -113,30 +139,52 @@ def test_discard_deletes_only_the_run_that_was_shown(tmp_path):
     runs.start_run("old", 1.0, "k_aaaaaaaa", START, tmp_path)
     shown = runs.open_run(tmp_path)
     assert runs.discard_run(shown, tmp_path)
-    assert not runs.discard_run(shown, tmp_path)   # a second click must not crash
+    # A second click must not crash
+    assert not runs.discard_run(shown, tmp_path)
     runs.start_run("new", 2.0, "k_bbbbbbbb", STOP, tmp_path)
-    assert not runs.discard_run(shown, tmp_path)   # click in an outdated tab
+    assert not runs.discard_run(shown, tmp_path)  # click in an outdated tab
     assert runs.open_run(tmp_path)["name"] == "new"
     assert runs.load_runs(tmp_path) == ([], 0)
 
 
-HEX = "a1" * 32   # as long as the random part of an OpenRouter key
+HEX = "a1" * 32  # as long as the random part of an OpenRouter key
 
 
-@pytest.mark.parametrize("secret", [
-    f"sk-or-v1-{HEX}", "sk-" + "or-v1-aaa...bbb", "sk-" + "or-v1-aaa…bbb", "aaa...bbb", HEX, HEX.upper(),
-    "sk-" + "x1" * 10, "k_aaaaaaaa", "sk-" + "xxx...yyy",
-    # invented keys in the style of other providers
-    "gsk_" + "x1xx1" * 10, "AIza" + "x1-x1_x" * 5, "ghp_" + "x1xx1" * 7, "hf_" + "xxxxxxxx" * 4,
-])
+@pytest.mark.parametrize(
+    "secret",
+    [
+        f"sk-or-v1-{HEX}",
+        "sk-" + "or-v1-aaa...bbb",
+        "sk-" + "or-v1-aaa…bbb",
+        "aaa...bbb",
+        HEX,
+        HEX.upper(),
+        "sk-" + "x1" * 10,
+        "k_aaaaaaaa",
+        "sk-" + "xxx...yyy",
+        # invented keys in the style of other providers
+        "gsk_" + "x1xx1" * 10,
+        "AIza" + "x1-x1_x" * 5,
+        "ghp_" + "x1xx1" * 7,
+        "hf_" + "xxxxxxxx" * 4,
+    ],
+)
 def test_secrets_are_hidden_completely(secret):
     assert runs.hide_secrets(f"quiz {secret} test") == "quiz [hidden key] test"
 
 
-@pytest.mark.parametrize("name", [
-    "task-scheduler test", "risk-assessment 2", "task-proj-2", "interview-app-5-questions-gpt-4",
-    "sk-learn-comparison", "wait...what", "interview app, 5 questions",
-])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "task-scheduler test",
+        "risk-assessment 2",
+        "task-proj-2",
+        "interview-app-5-questions-gpt-4",
+        "sk-learn-comparison",
+        "wait...what",
+        "interview app, 5 questions",
+    ],
+)
 def test_normal_names_are_not_changed(name):
     assert runs.hide_secrets(name) == name
 
@@ -144,14 +192,19 @@ def test_normal_names_are_not_changed(name):
 def test_names_saved_before_hiding_existed_are_hidden_too(tmp_path):
     runs.start_run("x", 1.0, "k_aaaaaaaa", START, tmp_path)
     open_file = tmp_path / runs.OPEN_RUN_FILE
-    open_file.write_text(open_file.read_text().replace('"x"', f'"sk-or-v1-{HEX}"'))
+    open_file.write_text(
+        open_file.read_text().replace('"x"', f'"sk-or-v1-{HEX}"')
+    )
     assert runs.open_run(tmp_path)["name"] == "[hidden key]"
-    (tmp_path / runs.RUNS_FILE).write_text(f"sk-or-v1-{HEX},{START.isoformat()},{STOP.isoformat()},0.5\n")
+    (tmp_path / runs.RUNS_FILE).write_text(
+        f"sk-or-v1-{HEX},{START.isoformat()},{STOP.isoformat()},0.5\n"
+    )
     assert runs.load_runs(tmp_path)[0][0].name == "[hidden key]"
 
 
 def test_guard_stops_changes_in_the_data_folder(tmp_path, monkeypatch):
-    # A temporary folder plays the real one, so a broken guard would cost nothing.
+    # A temporary folder plays the real one, so a broken guard would
+    # cost nothing.
     file = tmp_path / "current_run.json"
     file.write_text("{}")
     monkeypatch.setattr(conftest, "REAL_DATA", tmp_path)
@@ -160,22 +213,36 @@ def test_guard_stops_changes_in_the_data_folder(tmp_path, monkeypatch):
     assert file.exists()
 
 
-@pytest.mark.parametrize("secret", [f"sk-or-v1-{HEX}", "sk-" + "ant-api03-" + "x" * 10, "sk-proj-" + "x1xx1" * 10])
+@pytest.mark.parametrize(
+    "secret",
+    [
+        f"sk-or-v1-{HEX}",
+        "sk-" + "ant-api03-" + "x" * 10,
+        "sk-proj-" + "x1xx1" * 10,
+    ],
+)
 def test_key_glued_to_a_word_is_hidden(secret):
     assert secret[-6:] not in runs.hide_secrets(f"test{secret}")
 
 
 def log_of(tmp_path, *names):
-    """Write one finished run per name, a minute apart, and return them oldest first."""
+    """Write one finished run per name and return them.
+
+    They are a minute apart, oldest first.
+    """
     for n, name in enumerate(names):
         begin = START + timedelta(minutes=n)
         runs.start_run(name, 1.0, "k_aaaaaaaa", begin, tmp_path)
-        runs.finish_run(1.5, "k_aaaaaaaa", begin + timedelta(seconds=30), tmp_path)
+        runs.finish_run(
+            1.5, "k_aaaaaaaa", begin + timedelta(seconds=30), tmp_path
+        )
     return runs.load_runs(tmp_path)[0][::-1]
 
 
 def test_delete_removes_only_the_selected_runs(tmp_path):
-    first, second, third = log_of(tmp_path, "same name", "same name", "third, with comma")
+    first, second, third = log_of(
+        tmp_path, "same name", "same name", "third, with comma"
+    )
     runs.start_run("open", 2.0, "k_aaaaaaaa", STOP, tmp_path)
     assert runs.delete_runs([second], tmp_path) == 1
     assert runs.load_runs(tmp_path) == ([third, first], 0)
@@ -192,18 +259,19 @@ def test_delete_all_then_log_a_new_run(tmp_path):
 
 
 def test_delete_keeps_damaged_lines_and_foreign_letters(tmp_path):
-    run, = log_of(tmp_path, "a")   # the comma unpacks a list with exactly one item
+    # The comma unpacks a list with exactly one item
+    (run,) = log_of(tmp_path, "a")
     log = tmp_path / runs.RUNS_FILE
-    odd_lines = "Übung,2026-12-20T12:00:00+00:00,2026-12-20T12:05:00+00:00,0.5\r\ncut off,2026-12-\r\n".encode("cp1252")
-    log.write_bytes(log.read_bytes() + odd_lines)
+    log.write_bytes(log.read_bytes() + ODD_LINES)
     assert runs.delete_runs([run], tmp_path) == 1
-    assert log.read_bytes().endswith(odd_lines)
+    assert log.read_bytes().endswith(ODD_LINES)
 
 
 def test_deleting_twice_or_without_a_log_changes_nothing(tmp_path):
     run, _ = log_of(tmp_path, "a", "b")
     runs.delete_runs([run], tmp_path)
-    assert runs.delete_runs([run], tmp_path) == 0   # already gone, for example an old tab
+    # Already gone, for example an old tab
+    assert runs.delete_runs([run], tmp_path) == 0
     assert len(runs.load_runs(tmp_path)[0]) == 1
     assert runs.delete_runs([run], tmp_path / "missing") == 0
 
@@ -211,13 +279,17 @@ def test_deleting_twice_or_without_a_log_changes_nothing(tmp_path):
 def test_rename_changes_only_the_name_of_one_run(tmp_path):
     first, second = log_of(tmp_path, "unnamed run", "unnamed run")
     assert runs.rename_run(first, "  gpt test, 5 questions ", tmp_path)
-    assert runs.load_runs(tmp_path) == ([second, first._replace(name="gpt test, 5 questions")], 0)
+    assert runs.load_runs(tmp_path) == (
+        [second, first._replace(name="gpt test, 5 questions")],
+        0,
+    )
 
 
 def test_rename_hides_keys_and_handles_empty_and_missing(tmp_path):
-    run, = log_of(tmp_path, "typo")
+    (run,) = log_of(tmp_path, "typo")
     runs.rename_run(run, f"sk-or-v1-{HEX}", tmp_path)
-    assert HEX not in (tmp_path / runs.RUNS_FILE).read_text()   # not in the file either
+    # Not in the file either
+    assert HEX not in (tmp_path / runs.RUNS_FILE).read_text()
     runs.rename_run(run, "  ", tmp_path)
     assert runs.load_runs(tmp_path)[0][0].name == "unnamed run"
     runs.delete_runs([run], tmp_path)
@@ -225,12 +297,11 @@ def test_rename_hides_keys_and_handles_empty_and_missing(tmp_path):
 
 
 def test_rename_keeps_damaged_lines_and_foreign_letters(tmp_path):
-    run, = log_of(tmp_path, "a")
+    (run,) = log_of(tmp_path, "a")
     log = tmp_path / runs.RUNS_FILE
-    odd_lines = "Übung,2026-12-20T12:00:00+00:00,2026-12-20T12:05:00+00:00,0.5\r\ncut off,2026-12-\r\n".encode("cp1252")
-    log.write_bytes(log.read_bytes() + odd_lines)
+    log.write_bytes(log.read_bytes() + ODD_LINES)
     assert runs.rename_run(run, "b", tmp_path)
-    assert log.read_bytes().endswith(odd_lines)
+    assert log.read_bytes().endswith(ODD_LINES)
 
 
 def test_run_renamed_after_a_crash_is_not_logged_twice(tmp_path):
@@ -238,15 +309,17 @@ def test_run_renamed_after_a_crash_is_not_logged_twice(tmp_path):
     open_file = tmp_path / runs.OPEN_RUN_FILE
     saved = open_file.read_bytes()
     run = runs.finish_run(1.5, "k_aaaaaaaa", STOP, tmp_path)
-    open_file.write_bytes(saved)   # as if the program stopped before deleting it
+    # As if the program stopped before deleting it
+    open_file.write_bytes(saved)
     runs.rename_run(run, "typo", tmp_path)
     runs.finish_run(9.0, "k_aaaaaaaa", STOP + timedelta(hours=1), tmp_path)
     assert runs.load_runs(tmp_path) == ([run._replace(name="typo")], 0)
 
 
 def test_very_long_name_is_cut_and_the_log_stays_readable(tmp_path):
-    long_text = "word " * 40_000   # 200,000 characters, more than the csv reader accepts
-    run, = log_of(tmp_path, long_text)
+    # 200,000 characters, more than the csv reader accepts
+    long_text = "word " * 40_000
+    (run,) = log_of(tmp_path, long_text)
     assert len(run.name) == runs.MAX_NAME
     assert runs.rename_run(run, long_text, tmp_path)
     assert len(runs.load_runs(tmp_path)[0][0].name) == runs.MAX_NAME

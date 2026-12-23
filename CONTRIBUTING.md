@@ -17,18 +17,23 @@ New features, fixes and better explanations are all welcome. Small changes are t
    git switch -c undo-delete
    ```
 4. **Build it** in small steps, with a test for each new behaviour.
-5. **Run all tests.** They need no key and no internet, and they can't change your own data:
+5. **Format the code.** It follows PEP 8. The first command sets the layout, the second reports what you need to fix yourself:
+   ```
+   uv run ruff format
+   uv run ruff check
+   ```
+6. **Run all tests.** They need no key and no internet, and they can't change your own data:
    ```
    uv run pytest
    ```
-6. **Commit and push:**
+7. **Commit and push:**
    ```
    git add <the files you changed>
    git commit -m "Add undo for deleted runs"
    git push -u origin undo-delete
    ```
-7. **Open a pull request** on GitHub. Say what it does and how you tried it. The tests then run by themselves on Linux, Windows and macOS.
-8. **Someone else reads it** before it is merged.
+8. **Open a pull request** on GitHub. Say what it does and how you tried it. The tests then run by themselves on Linux, Windows and macOS.
+9. **Someone else reads it** before it is merged.
 
 ## How the code is organised
 

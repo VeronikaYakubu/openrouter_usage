@@ -85,9 +85,9 @@ def handle_run_click(key, starting):
     st.session_state["run_message"] = message
 
 
-def hide_pasted_key():
-    """Clean the name field. Streamlit calls this as soon as its text changes."""
-    st.session_state["run_name"] = runs.hide_secrets(st.session_state["run_name"])
+def hide_pasted_key(field):
+    """Clean a name field, given its key. Streamlit calls this as soon as its text changes."""
+    st.session_state[field] = runs.hide_secrets(st.session_state[field])
 
 
 def handle_discard_click(run):
@@ -108,7 +108,8 @@ def run_section(key, usage):
     run = runs.open_run()
     if run is None:
         field, button = st.columns([3, 1], vertical_alignment="bottom")
-        field.text_input("What did this run cost?", key="run_name", on_change=hide_pasted_key,
+        field.text_input("What did this run cost?", key="run_name", max_chars=runs.MAX_NAME,
+                         on_change=hide_pasted_key, args=("run_name",),
                          placeholder="e.g. interview app, 5 questions")
         button.button("▶ start run", key="start_run", on_click=handle_run_click, args=(key, True))
     else:
@@ -157,8 +158,21 @@ def handle_delete(selected):
     st.session_state["run_message"] = message
 
 
+def handle_rename(run, field, tick):
+    """Rename `run` to the text in `field`, then untick it so the field closes."""
+    try:
+        if runs.rename_run(run, st.session_state[field]):
+            message = "success", "Run renamed."
+        else:
+            message = "error", "Nothing was renamed: that run is no longer in the list."
+        st.session_state[tick] = False
+    except OSError as err:   # full disk, or the file is open in another program
+        message = "error", f"Could not rename ({type(err).__name__}). Check the data folder, then try again."
+    st.session_state["run_message"] = message
+
+
 def manage_runs_section(past):
-    """Draw the closed "manage runs" part: tick runs, press delete, confirm.
+    """Draw the closed "manage runs" part: tick one run to rename it, or any number to delete them.
 
     In: all finished runs, newest first. Spending data is not affected.
     """
@@ -175,6 +189,19 @@ def manage_runs_section(past):
         selected = [run for run, ticked in zip(past, ticks) if ticked]
         if not selected:   # otherwise the next tick would jump straight to the question
             st.session_state["asking_delete"] = False
+
+        if len(selected) == 1:
+            run, tick = selected[0], keys[past.index(selected[0])]
+            field = f"name {tick}"
+            if field not in st.session_state:   # start with the current name, to fix typos quickly
+                st.session_state[field] = run.name
+            name, button = st.columns([3, 1], vertical_alignment="bottom")
+            name.text_input("New name", key=field, max_chars=runs.MAX_NAME, on_change=hide_pasted_key, args=(field,))
+            button.button("rename", key="rename_run", on_click=handle_rename, args=(run, field, tick))
+        else:
+            st.caption("Tick exactly one run to rename it.")
+            for key in keys:   # forget text that was typed but not saved
+                st.session_state.pop(f"name {key}", None)
 
         all_ticked = len(selected) == len(past)
         left, right = st.columns(2)

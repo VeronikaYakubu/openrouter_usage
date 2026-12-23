@@ -87,7 +87,10 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `append_run(run, path)` | a `Run`, the log | the log with one more row | change the old rows |
 | `discard_run(run)` | the run shown on the page | True if it was deleted | touch another open run or finished runs |
 | `delete_runs(selected)` | finished runs from `load_runs` | number of runs removed, for good | touch the open run, damaged lines or the spending data |
+| `rename_run(run, new_name)` | a finished run, text | True if renamed, False if it is no longer in the log | change its times or cost |
+| `rewrite_log(selected, change, data_dir)` | runs, a function that changes one line | number of lines changed; shared by delete and rename | change any other line |
 | `hide_secrets(text)` | any text | the text with `[hidden key]` in place of keys, shortened keys and fingerprints | recognise very short pieces of a key |
+| `clean_name(text)` | typed text | a name without secrets, at most 200 characters, or "unnamed run" | change the name of a saved run |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `format_money(amount)` | $ amount or None | text: 2 decimals, 4 under one cent | change the stored value |
 | `format_duration(duration)` | a timedelta | text such as `0:05:12` | show fractions of a second |
@@ -154,6 +157,7 @@ Optional features that nobody is working on yet. Pick one if you like it.
 
 ## Design log (newest first)
 
+- **2026-12-23:** a finished run can be renamed under "manage runs".
 - **2026-12-23:** finished runs can be deleted under "manage runs", with a confirmation.
 - **2026-12-23:** no key, key label or fingerprint on the page, and the page is reachable only from your own computer.
 - **2026-12-23:** key fingerprint in the snapshot log and the open run, so changing the API key no longer creates false spending.

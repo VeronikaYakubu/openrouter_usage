@@ -34,6 +34,8 @@ def page(monkeypatch, tmp_path):
     monkeypatch.setattr(runs, "discard_run", lambda run: discard(run, tmp_path))
     delete = runs.delete_runs
     monkeypatch.setattr(runs, "delete_runs", lambda selected: delete(selected, tmp_path))
+    rename = runs.rename_run
+    monkeypatch.setattr(runs, "rename_run", lambda run, name: rename(run, name, tmp_path))
     return AppTest.from_file("app.py", default_timeout=20)
 
 
@@ -268,3 +270,37 @@ def test_same_run_twice_in_the_file_gets_one_tick_box(page, tmp_path):
     page.button(key="delete_selected").click().run()
     page.button(key="confirm_delete").click().run()
     assert names_left() == ["a", "a"]   # both copies of "b" are gone
+
+
+def rename_field(page):
+    """The "New name" field, or None while it is not drawn."""
+    return next((field for field in page.text_input if field.label == "New name"), None)
+
+
+def test_rename_a_run(page, tmp_path):
+    fill_log(tmp_path, "a", "tpyo")
+    page.run()
+    assert rename_field(page) is None
+    page.checkbox[0].check().run()
+    assert rename_field(page).value == "tpyo"   # starts with the current name
+    rename_field(page).input("typo")
+    page.button(key="rename_run").click().run()
+    assert not page.exception and not page.warning
+    assert names_left() == ["typo", "a"]
+    assert "renamed" in page.success[0].value
+    assert rename_field(page) is None   # unticked, so the field is closed
+
+
+def test_rename_field_needs_one_tick_and_forgets_unsaved_text(page, tmp_path):
+    fill_log(tmp_path, "a", "b")
+    page.run()
+    page.checkbox[0].check().run()
+    rename_field(page).input("not saved").run()
+    page.checkbox[1].check().run()
+    assert rename_field(page) is None   # two ticks: which one would be renamed?
+    page.checkbox[1].uncheck().run()
+    assert rename_field(page).value == "b"
+    rename_field(page).input(FAKE_KEY).run()
+    assert rename_field(page).value == "[hidden key]"
+    assert_no_secret(page)
+    assert names_left() == ["b", "a"]

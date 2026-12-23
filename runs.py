@@ -14,6 +14,7 @@ DATA_DIR = Path(__file__).parent / "data"
 OPEN_RUN_FILE = "current_run.json"   # exists only between Start and Stop
 RUNS_FILE = "runs.csv"
 RUN_FIELDS = ["name", "started_utc", "finished_utc", "cost"]
+MAX_NAME = 200   # characters; stops a whole prompt pasted by mistake
 
 
 class Run(NamedTuple):
@@ -51,6 +52,15 @@ def hide_secrets(text):
     short pieces of a key.
     """
     return SECRET.sub("[hidden key]", text)
+
+
+def clean_name(text):
+    """Make typed text safe to save as a run name.
+
+    Out: without secrets, at most MAX_NAME characters, "unnamed run" if empty.
+    The limit matters: Python's csv reader refuses fields over 131,072 characters.
+    """
+    return hide_secrets(text.strip())[:MAX_NAME] or "unnamed run"
 
 
 def write_in_one_step(path, content):
@@ -116,7 +126,7 @@ def start_run(name, usage, key_id, now, data_dir=DATA_DIR):
         raise ValueError("A run is already open. Stop it first.")
     # Saved in a file, not in memory, so a page reload or restart keeps the run.
     text = json.dumps({
-        "name": hide_secrets(name.strip()) or "unnamed run",
+        "name": clean_name(name),
         "started_utc": now.isoformat(timespec="seconds"),
         "usage": usage,
         "key_id": key_id,
@@ -140,7 +150,7 @@ def finish_run(usage, key_id, now, data_dir=DATA_DIR):
     # run is already in the log: return that row instead of adding it again.
     past, _ = load_runs(data_dir)
     for run in past:
-        if (run.name, run.started) == (start["name"], start["started"]):
+        if run.started == start["started"]:   # not the name: it can be changed
             (data_dir / OPEN_RUN_FILE).unlink()
             return run
 
@@ -206,12 +216,14 @@ def load_runs(data_dir=DATA_DIR):
     return runs[::-1], skipped   # [::-1] reverses the list: the file is oldest first
 
 
-def delete_runs(selected, data_dir=DATA_DIR):
-    """Remove finished runs from the log. This cannot be undone.
+def rewrite_log(selected, change, data_dir):
+    """Write the log again, with the selected runs changed. Used by delete and rename.
 
-    In: the runs to remove, as load_runs returned them. Out: how many were removed.
-    Keeps every other line, damaged ones too. Removes all copies of a selected run.
-    Does NOT touch the open run or the spending data in snapshots.csv.
+    In: the runs, as load_runs returned them; change, a function that gets the line of
+    a selected run (a list of texts) and returns the new line, or None to drop it.
+    Out: how many lines were selected.
+    Keeps every other line exactly, damaged ones too. If a run is in the file twice,
+    both lines are changed.
     """
     path = data_dir / RUNS_FILE
     if not path.exists():
@@ -220,16 +232,36 @@ def delete_runs(selected, data_dir=DATA_DIR):
     wanted = {(run.started, run.finished) for run in selected}
     # surrogateescape keeps bytes that are not valid UTF-8, so they are written back unchanged.
     old = path.read_bytes().decode("utf-8", errors="surrogateescape")
-    lines = csv.reader(io.StringIO(old, newline=""))
-    kept, deleted = [], 0
-    for row in lines:
+    lines, count = [], 0
+    for row in csv.reader(io.StringIO(old, newline="")):
         run = parse_run(row)
         if run and (run.started, run.finished) in wanted:
-            deleted += 1
-        else:
-            kept.append(row)
-    if deleted:
+            count += 1
+            row = change(row)
+        if row is not None:
+            lines.append(row)
+    if count:
         text = io.StringIO(newline="")
-        csv.writer(text).writerows(kept)
+        csv.writer(text).writerows(lines)
         write_in_one_step(path, text.getvalue().encode("utf-8", errors="surrogateescape"))
-    return deleted
+    return count
+
+
+def delete_runs(selected, data_dir=DATA_DIR):
+    """Remove finished runs from the log. This cannot be undone.
+
+    In: the runs to remove. Out: how many lines were removed.
+    Does NOT touch the open run or the spending data in snapshots.csv.
+    """
+    return rewrite_log(selected, lambda row: None, data_dir)
+
+
+def rename_run(run, new_name, data_dir=DATA_DIR):
+    """Give a finished run another name.
+
+    In: the run and the new name; an empty one becomes "unnamed run", as in start_run.
+    Out: True if renamed, False if the run is no longer in the log.
+    Does NOT change its times or cost.
+    """
+    name = clean_name(new_name)
+    return rewrite_log([run], lambda row: [name, *row[1:]], data_dir) > 0   # *row[1:]: all other columns

@@ -46,8 +46,8 @@ def test_free_run_and_empty_name(tmp_path):
 
 def test_log_is_newest_first_and_keeps_special_characters(tmp_path):
     names = ["first, with comma", 'second "Übung"']
-    for name in names:
-        runs.start_run(name, 1.0, "k_aaaaaaaa", START, tmp_path)
+    for begin, name in zip([START - timedelta(hours=1), START], names):
+        runs.start_run(name, 1.0, "k_aaaaaaaa", begin, tmp_path)
         runs.finish_run(1.5, "k_aaaaaaaa", STOP, tmp_path)
     loaded, skipped = runs.load_runs(tmp_path)
     assert [r.name for r in loaded] == names[::-1] and skipped == 0
@@ -206,3 +206,47 @@ def test_deleting_twice_or_without_a_log_changes_nothing(tmp_path):
     assert runs.delete_runs([run], tmp_path) == 0   # already gone, for example an old tab
     assert len(runs.load_runs(tmp_path)[0]) == 1
     assert runs.delete_runs([run], tmp_path / "missing") == 0
+
+
+def test_rename_changes_only_the_name_of_one_run(tmp_path):
+    first, second = log_of(tmp_path, "unnamed run", "unnamed run")
+    assert runs.rename_run(first, "  gpt test, 5 questions ", tmp_path)
+    assert runs.load_runs(tmp_path) == ([second, first._replace(name="gpt test, 5 questions")], 0)
+
+
+def test_rename_hides_keys_and_handles_empty_and_missing(tmp_path):
+    run, = log_of(tmp_path, "typo")
+    runs.rename_run(run, f"sk-or-v1-{HEX}", tmp_path)
+    assert HEX not in (tmp_path / runs.RUNS_FILE).read_text()   # not in the file either
+    runs.rename_run(run, "  ", tmp_path)
+    assert runs.load_runs(tmp_path)[0][0].name == "unnamed run"
+    runs.delete_runs([run], tmp_path)
+    assert not runs.rename_run(run, "too late", tmp_path)
+
+
+def test_rename_keeps_damaged_lines_and_foreign_letters(tmp_path):
+    run, = log_of(tmp_path, "a")
+    log = tmp_path / runs.RUNS_FILE
+    odd_lines = "Übung,2026-12-20T12:00:00+00:00,2026-12-20T12:05:00+00:00,0.5\r\ncut off,2026-12-\r\n".encode("cp1252")
+    log.write_bytes(log.read_bytes() + odd_lines)
+    assert runs.rename_run(run, "b", tmp_path)
+    assert log.read_bytes().endswith(odd_lines)
+
+
+def test_run_renamed_after_a_crash_is_not_logged_twice(tmp_path):
+    runs.start_run("tpyo", 1.0, "k_aaaaaaaa", START, tmp_path)
+    open_file = tmp_path / runs.OPEN_RUN_FILE
+    saved = open_file.read_bytes()
+    run = runs.finish_run(1.5, "k_aaaaaaaa", STOP, tmp_path)
+    open_file.write_bytes(saved)   # as if the program stopped before deleting it
+    runs.rename_run(run, "typo", tmp_path)
+    runs.finish_run(9.0, "k_aaaaaaaa", STOP + timedelta(hours=1), tmp_path)
+    assert runs.load_runs(tmp_path) == ([run._replace(name="typo")], 0)
+
+
+def test_very_long_name_is_cut_and_the_log_stays_readable(tmp_path):
+    long_text = "word " * 40_000   # 200,000 characters, more than the csv reader accepts
+    run, = log_of(tmp_path, long_text)
+    assert len(run.name) == runs.MAX_NAME
+    assert runs.rename_run(run, long_text, tmp_path)
+    assert len(runs.load_runs(tmp_path)[0][0].name) == runs.MAX_NAME

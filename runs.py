@@ -1,6 +1,8 @@
 """Logic: measure what one run cost.
 
 Cost = the key's all-time total after the run minus the total before.
+OpenRouter counts calls late, so the cost is read some minutes after
+Stop: running -> stop_run -> waiting -> settle_run -> saved.
 No API calls and no Streamlit in here: the caller passes in the total
 and the time.
 """
@@ -9,18 +11,48 @@ import csv
 import io
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
+from functools import wraps
 from pathlib import Path
+from threading import Lock
 from typing import NamedTuple
 
 DATA_DIR = Path(__file__).parent / "data"
-OPEN_RUN_FILE = "current_run.json"  # exists only between Start and Stop
+OPEN_RUN_FILE = "current_run.json"  # from Start until the cost is saved
 RUNS_FILE = "runs.csv"
 RUN_FIELDS = ["name", "started_utc", "finished_utc", "cost"]
 # Written in the cost column. A word, not an empty cell: that would look
 # the same as a line that was cut off.
 UNKNOWN_COST = "unknown"
+# How long after Stop the cost is read. Delays of 1 to 2 minutes were
+# seen; OpenRouter promises no maximum.
+MIN_WAIT = timedelta(minutes=3)  # the last call may be counted late
+MAX_WAIT = timedelta(minutes=5)  # then give up if nothing was counted
+# Without a usable answer, keep trying until here. Later, the total may
+# include other spending.
+TOO_LATE = timedelta(minutes=10)
 MAX_NAME = 200  # characters; stops a whole prompt pasted by mistake
+
+
+FILES_LOCK = Lock()
+
+
+def one_at_a_time(function):
+    """Let only one browser tab at a time change the run files.
+
+    Used as @one_at_a_time above a function. Every open tab refreshes by
+    itself; without this, two tabs could save the same run twice. The
+    second tab waits a moment and then sees what the first one did.
+    A locked function must NOT call another locked one: it would wait
+    for itself. Does NOT protect against a second copy of the app.
+    """
+
+    @wraps(function)  # keeps the name and docstring of the function
+    def locked(*args, **kwargs):
+        with FILES_LOCK:
+            return function(*args, **kwargs)
+
+    return locked
 
 
 class Run(NamedTuple):
@@ -126,18 +158,18 @@ def append_run(run, path):
 
 
 def open_run(data_dir=DATA_DIR):
-    """Return the run that was started but not stopped yet.
+    """Return the run that is running or waiting for its cost.
 
-    Out: a dict with name, started (datetime), usage ($) and key_id, or
-    None. A damaged file also gives None: without the starting total
-    there is no cost.
+    Out: a dict with name, started (datetime), usage ($), key_id,
+    stopped (datetime, or None while it is running) and cost ($, only if
+    it is known but not in the log yet), or None. A damaged file also
+    gives None: without the starting total there is no cost.
     Does NOT delete or change the file.
     """
     path = data_dir / OPEN_RUN_FILE
-    if not path.exists():
-        return None
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
+        stopped, cost = saved.get("stopped_utc"), saved.get("cost")
         return {
             # May be older than hide_secrets
             "name": hide_secrets(saved["name"]),
@@ -145,12 +177,29 @@ def open_run(data_dir=DATA_DIR):
             "usage": float(saved["usage"]),
             # None if started before fingerprints existed
             "key_id": saved.get("key_id"),
+            "stopped": datetime.fromisoformat(stopped) if stopped else None,
+            "cost": None if cost is None else float(cost),
         }
-    except (KeyError, TypeError, ValueError):
+    except FileNotFoundError:
+        # No "exists" check first: another tab could delete the file
+        # between the check and the reading.
+        return None
+    except (AttributeError, KeyError, TypeError, ValueError):
         # Broken JSON is a ValueError too
         return None
 
 
+def update_open_run(data_dir, **new):
+    """Add or replace values in the open-run file.
+
+    In: the values by name. Does NOT check them or that a run is open.
+    """
+    path = data_dir / OPEN_RUN_FILE
+    saved = json.loads(path.read_text(encoding="utf-8")) | new
+    write_in_one_step(path, json.dumps(saved).encode("utf-8"))
+
+
+@one_at_a_time
 def start_run(name, usage, key_id, now, data_dir=DATA_DIR):
     """Remember the total at the start of a run.
 
@@ -161,7 +210,7 @@ def start_run(name, usage, key_id, now, data_dir=DATA_DIR):
     Does NOT call the API.
     """
     if open_run(data_dir):
-        raise ValueError("A run is already open. Stop it first.")
+        raise ValueError("A run is already open or waiting for its cost.")
     # Saved in a file, not in memory, so a page reload or restart keeps
     # the run.
     text = json.dumps(
@@ -175,19 +224,38 @@ def start_run(name, usage, key_id, now, data_dir=DATA_DIR):
     write_in_one_step(data_dir / OPEN_RUN_FILE, text.encode("utf-8"))
 
 
-def finish_run(usage, key_id, now, data_dir=DATA_DIR):
-    """Close the open run, add it to the log and return it as a Run.
+@one_at_a_time
+def stop_run(now, data_dir=DATA_DIR):
+    """Remember when the open run was stopped.
 
-    In: the all-time total in $, the key fingerprint and the UTC time.
-    Raises ValueError if no run is open, if it was started with another
-    API key (the run stays open), or if the total went down (the run is
-    dropped: its cost is unknowable).
-    Does NOT call the API, and can't tell apart two apps using the same
-    key.
+    In: the UTC time. The time is saved in the file, so waiting for the
+    cost goes on after a page reload or restart.
+    A second Stop, for example in another tab, keeps the first time.
+    Raises ValueError if no run is open.
+    Does NOT calculate the cost (see settle_run) or call the API.
+    """
+    run = open_run(data_dir)
+    if run is None:
+        raise ValueError("No run is open.")
+    if run["stopped"]:
+        return
+    update_open_run(data_dir, stopped_utc=now.isoformat(timespec="seconds"))
+
+
+@one_at_a_time
+def settle_run(usage, key_id, now, data_dir=DATA_DIR):
+    """Decide whether the cost of a stopped run can be saved now.
+
+    In: the all-time total in $, or None if OpenRouter gave none; the
+    key fingerprint; the UTC time at which the total was asked for.
+    Out: the Run, also added to the log, or None if there is nothing to
+    save yet. Its cost is None if no cost arrived in time.
+    Does NOT wait or call the API: the page asks again at each refresh.
+    Can't tell apart two apps using the same key.
     """
     start = open_run(data_dir)
-    if start is None:
-        raise ValueError("No run is open.")
+    if start is None or start["stopped"] is None:
+        return None
     # If the program stopped between saving the row and deleting the
     # open run, the run is already in the log: return that row instead
     # of adding it again.
@@ -197,30 +265,43 @@ def finish_run(usage, key_id, now, data_dir=DATA_DIR):
             (data_dir / OPEN_RUN_FILE).unlink()
             return run
 
-    if start["key_id"] not in (None, key_id):
-        # Two keys have two unrelated totals
-        raise ValueError(
-            "This run was started with another API key. "
-            "Put that key back to finish it, or discard the run."
-        )
+    cost = start["cost"]
+    if cost is None:
+        waited = now - start["stopped"]
+        # Two keys have two unrelated totals: another key tells us
+        # nothing.
+        answered = usage is not None and start["key_id"] in (None, key_id)
+        if answered:
+            # Subtracting decimals leaves tiny noise (0.3 - 0.1 =
+            # 0.19999999999999998).
+            cost = round(usage - start["usage"], 10)
+            if cost < 0:
+                # The all-time total can't really shrink: an outdated or
+                # corrected number. The next answer may be right.
+                answered, cost = False, None
+        # abs: if the computer's clock was set back, waited is negative
+        # and the run would wait until the clock catches up.
+        if abs(waited) > TOO_LATE:
+            cost = None
+        elif cost:
+            if waited < MIN_WAIT:
+                return None
+            # If the log can't be written now (open in Excel?), the next
+            # try still knows the cost, however late it is.
+            update_open_run(data_dir, cost=cost)
+        elif waited < (MAX_WAIT if answered else TOO_LATE):
+            return None
+        else:
+            cost = None  # not 0: nothing was counted in time
 
-    # Subtracting decimals leaves tiny noise (0.3 - 0.1 =
-    # 0.19999999999999998).
-    cost = round(usage - start["usage"], 10)
-    if cost < 0:
-        (data_dir / OPEN_RUN_FILE).unlink()
-        raise ValueError(
-            "The total went down during this run, so its cost is unknown. "
-            "The run was dropped."
-        )
-
-    run = Run(start["name"], start["started"], now, cost)
+    run = Run(start["name"], start["started"], start["stopped"], cost)
     append_run(run, data_dir / RUNS_FILE)
     # Last, so a crash while writing the row doesn't lose the run.
     (data_dir / OPEN_RUN_FILE).unlink()
     return run
 
 
+@one_at_a_time
 def discard_run(run, data_dir=DATA_DIR):
     """Delete the open run without logging it, if it is still `run`.
 
@@ -279,6 +360,7 @@ def load_runs(data_dir=DATA_DIR):
     return runs[::-1], skipped
 
 
+@one_at_a_time
 def rewrite_log(selected, change, data_dir):
     """Write the log again, with the selected runs changed.
 

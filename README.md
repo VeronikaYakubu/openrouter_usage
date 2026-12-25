@@ -28,7 +28,7 @@ It runs on your own computer, with your own key.
 | | |
 |---|---|
 | 🔴 **Live numbers** | Total, today, this week, this month and what is left. Refreshes every 60 s. |
-| 🧾 **Cost per run** | Press Start, use your app, press Stop: that's what it cost. |
+| 🧾 **Cost per run** | Press Start, use your app, press Stop. The cost follows 3 to 5 minutes later. |
 | 🐢 **Budget pace** | Is your money moving faster than your course? |
 | 📊 **Daily spending** | The last 14 days, with your average. |
 | ⏳ **Runway** | How many days the credit lasts, and whether that is enough. |
@@ -40,7 +40,7 @@ It runs on your own computer, with your own key.
 
 Compare two models or two prompts with real numbers. Finished runs stay in a list, where you can rename or delete them.
 
-**Before you press Stop**, wait until the amount "so far" has stopped growing for about 2 minutes: OpenRouter counts calls late. Don't use the key for anything else during that time. [Why this matters](#how-exact-is-the-cost-of-a-run)
+**After Stop, the app waits 3 to 5 minutes for the cost**, because OpenRouter counts calls late. Keep the page open and don't use the key for anything else during that time. [Why this matters](#how-exact-is-the-cost-of-a-run)
 
 <img src="docs/images/runs.png" width="820" alt="A list of five finished runs with start, duration and cost, for example a chat app with a small model for $0.02 and with a large model for $0.24">
 
@@ -158,7 +158,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `app.py` | The Streamlit page |
 | `.env.example` | Template for your own `.env` |
 | `snapshot.py` | Saves one snapshot without the page; can start by itself when a terminal opens (see below) |
-| `runs.py` | Measures what one run cost: total at Stop minus total at Start |
+| `runs.py` | Measures what one run cost: total some minutes after Stop minus total at Start |
 | `settings.py` | Loads and saves the course dates picked on the page |
 | `.github/workflows/tests.yml` | Runs all tests on Linux, Windows and macOS for every pull request |
 | `conftest.py` | Test setup: stops any test from changing the real `data/` folder |
@@ -173,7 +173,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `docs/images/` | README pictures, made with sample data |
 | `data/snapshots.csv` | Your usage log (created on first run, not committed) |
 | `data/last_snapshot.log` | One line: what the last automatic snapshot did (not committed) |
-| `data/current_run.json` | The open run; exists only between Start and Stop (not committed) |
+| `data/current_run.json` | The open run; exists from Start until its cost is saved (not committed) |
 | `data/runs.csv` | Finished runs (not committed) |
 | `data/settings.json` | Your course dates (not committed) |
 
@@ -195,8 +195,13 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `runway(remaining, avg_per_day)` | $ left, $ per day | `(days_left, date)`, `(3650, None)` beyond 10 years, `(0, today)` when used up, or `(None, None)` | guess when there is no limit |
 | `take_snapshot(api_key)` | the key | short text: saved, nothing new or failed | retry, show the key |
 | `start_run(name, usage, key_id, now)` | name, total $, key fingerprint, UTC time | saves the open run; `ValueError` if one is open | call the API |
-| `open_run()` | the open-run file | dict with name, started, usage, key_id, or None | change the file |
-| `finish_run(usage, key_id, now)` | total $, key fingerprint, UTC time | `Run(name, started, finished, cost)`, also logged; `ValueError` if none is open, another key is used (the run stays open) or the total went down | call the API |
+| `open_run()` | the open-run file | dict with name, started, usage, key_id, stopped (None while running), cost (only if known but not logged yet), or None | change the file |
+| `one_at_a_time(function)` | a function that changes the run files | the same function, used by one browser tab at a time | protect against a second copy of the app |
+| `update_open_run(data_dir, **new)` | folder, values by name | the open-run file with these values | check the values |
+| `stop_run(now)` | UTC time | saves the Stop time in the open-run file; `ValueError` if none is open | calculate the cost, call the API |
+| `settle_run(usage, key_id, now)` | total $ or None, key fingerprint, UTC time | None while waiting, else `Run(name, started, finished, cost)`, also logged, with cost None if none arrived in time | wait, call the API |
+| `same_key(run, key)` | the open run, the key | True if the run was started with this key | check that the key works |
+| `settle(key, usage, asked_at)` | the key, total $ or None, UTC time | the result text for the page | draw it |
 | `write_in_one_step(path, content)` | path, new content as bytes | the replaced file, never half-written | keep the old content |
 | `append_run(run, path)` | a `Run`, the log | the log with one more row | change the old rows |
 | `discard_run(run)` | the run shown on the page | True if it was deleted | touch another open run or finished runs |
@@ -276,27 +281,41 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 **The most precise measurement:** only one person uses the key at a time, and that person makes no further API calls until the cost of the run has been recorded.
 
-**Costs arrive late.** OpenRouter does not add a call to the key's total at the moment the call ends. In two runs on 2026-12-25 the cost was still missing at Stop and was first seen 72 and 97 seconds later (the page checks only every 60 s, so the real delay may be shorter). OpenRouter's documentation mentions no delay, so there is no guaranteed maximum. If you press Stop too early, the cost is too low, or even $0.00.
+**Costs arrive late.** OpenRouter does not add a call to the key's total at the moment the call ends. In two runs on 2026-12-25 the cost was still missing at Stop and was first seen 72 and 97 seconds later (the page checks only every 60 s, so the real delay may be shorter). OpenRouter's documentation mentions no delay, so there is no guaranteed maximum.
 
-**Costs can be mixed up.** The app does not see single calls. It sees one number, the all-time total of the key, and calculates `cost = total at Stop - total at Start`. Everything that reaches the total between these two moments counts as this run, no matter who or what caused it. Example:
+So the app does not save the cost at Stop. It decides again at every refresh of the page:
+
+| Time since Stop | The total has grown | It has not grown | No usable answer (OpenRouter unreachable, another key in `.env`, or a total lower than at Start) |
+|---|---|---|---|
+| under 3 min | wait | wait | wait |
+| 3 to 5 min | save the cost | wait | wait |
+| 5 to 10 min | save the cost | save "no response from log" | wait |
+| over 10 min | save "no response from log" | save "no response from log" | save "no response from log" |
+
+If the cost is known but `data/runs.csv` can't be written, for example because it is open in Excel, the app keeps the cost and tries again at every refresh.
+
+It waits at least 3 minutes, because the first call of a run can be counted before the last one. A call that is counted even later is missing from the cost. After 10 minutes the total may include other spending, so no cost is saved. This happens when the page was closed: the decision then waits until you open it again.
+
+**Costs can be mixed up.** The app does not see single calls. It sees one number, the all-time total of the key, and calculates `cost = total when the cost is saved - total at Start`. Everything that reaches the total between these two moments counts as this run, no matter who or what caused it. Example:
 
 | Time | What happens | Total of the key |
 |---|---|---|
 | 12:00 | Start run A | $1.000 |
 | 12:01 | Run A makes a call for $0.005, not counted yet | $1.000 |
-| 12:02 | You make call B for $0.020, not meant for run A | $1.000 |
+| 12:02 | Stop run A: the app starts waiting | $1.000 |
+| 12:03 | You make call B for $0.020, not meant for run A | $1.000 |
 | 12:04 | OpenRouter has counted both calls | $1.025 |
-| 12:05 | Stop run A: the app saves **$0.025 instead of $0.005** | $1.025 |
+| 12:05 | The app saves **$0.025 instead of $0.005** for run A | $1.025 |
 
 The same happens in three other cases:
 
-- Another person or another app uses the same key during the run.
+- Another person or another app uses the same key during the run or the wait.
 - A call made shortly **before** Start is counted after Start: it is added to the new run.
-- You stop run A too early and start run B: the late cost of A is added to B.
+- A call of run A is counted only after its cost was saved, and run B is already open: it is added to B.
 
-The app cannot detect a mixup, because the total does not say where the money came from. Your total spending is still correct; only the split between runs is wrong.
+The app hides Start while a run is waiting and shows a warning, but it cannot detect a mixup, because the total does not say where the money came from. Your total spending is still correct; only the split between runs is wrong.
 
-**A run without a cost** has the cost `unknown` in `data/runs.csv` and shows "no response from log" in the list, never $0.00. The app does not save such runs by itself yet: that comes with the planned step that waits for the cost after Stop.
+**A run without a cost** has the cost `unknown` in `data/runs.csv` and shows "no response from log" in the list, never $0.00. Runs with a free model end like this too, because their total never grows.
 
 ### Other limits
 
@@ -311,6 +330,7 @@ The app cannot detect a mixup, because the total does not say where the money ca
 <details>
 <summary>Show all changes</summary>
 
+- **2026-12-25:** after Stop the app waits 3 to 5 minutes for the cost, because reading it at once gave $0.00. `finish_run` became `stop_run` (saves the time) and `settle_run` (decides at every refresh). There is no loop, and the time limit is kept in the file, so waiting always ends once the page is open. Only one browser tab at a time can change the run files, and an open run stays visible without a network. A total lower than at Start no longer deletes the run.
 - **2026-12-25:** a run can have no known cost (`unknown` in the log, "no response from log" on the page), so that it never looks like a free run. First part of waiting for the cost after Stop. The known limits now explain late costs and mixups.
 - **2026-12-23:** first try on a real Windows 11 computer. Smart App Control blocked uv's Python, so the quick start explains how to use the signed one.
 - **2026-12-23:** code formatted to PEP 8 with `ruff` (79 characters per line, 72 for comments).

@@ -85,10 +85,30 @@ def card(label, value, color=None):
     )
 
 
-def handle_run_click(key, starting):
-    """Start or stop a run, before Streamlit redraws the page.
+def same_key(run, key):
+    """Return True if the open run was started with this API key.
 
-    In: the API key; starting=True for Start, False for Stop.
+    Runs from before fingerprints existed count as the same key.
+    """
+    return run["key_id"] in (None, api.key_fingerprint(key))
+
+
+def write_error(err):
+    """Return the message for run files that can't be written.
+
+    Reasons: full disk, or the file is open in another program.
+    """
+    return (
+        "error",
+        f"Could not write the run files ({type(err).__name__}). "
+        "Check the data folder, then try again.",
+    )
+
+
+def handle_start_click(key):
+    """Start a run, before Streamlit redraws the page.
+
+    In: the API key.
     Out: nothing; the result text goes to
     st.session_state["run_message"].
     Does NOT draw anything.
@@ -103,23 +123,15 @@ def handle_run_click(key, starting):
             raise ValueError(
                 "OpenRouter sent no total. Nothing changed, try again."
             )
-        if starting:
-            runs.start_run(
-                st.session_state.get("run_name", ""),
-                usage,
-                api.key_fingerprint(key),
-                asked_at,
-            )
-            # Or the next run would get the same name
-            st.session_state["run_name"] = ""
-            message = None  # the running card says enough
-        else:
-            run = runs.finish_run(usage, api.key_fingerprint(key), asked_at)
-            message = (
-                "success",
-                f"Run finished: {cost_text(run.cost)} in "
-                f"{format_duration(run.duration)} (h:mm:ss).",
-            )
+        runs.start_run(
+            st.session_state.get("run_name", ""),
+            usage,
+            api.key_fingerprint(key),
+            asked_at,
+        )
+        # Or the next run would get the same name
+        st.session_state["run_name"] = ""
+        message = None  # the running card says enough
     except requests.RequestException as err:
         # Must come first: requests errors can also be ValueError or
         # OSError, and their text can contain the key.
@@ -129,14 +141,68 @@ def handle_run_click(key, starting):
             "Nothing changed, try again.",
         )
     except OSError as err:
-        # Full disk, or the file is open in another program
-        message = (
-            "error",
-            f"Could not write the run files ({type(err).__name__}). "
-            "Check the data folder, then try again.",
-        )
+        message = write_error(err)
     except ValueError as err:  # our own messages
         message = "error", str(err)
+    st.session_state["run_message"] = message
+
+
+def handle_stop_click():
+    """Stop the run, before the redraw. The cost follows in settle.
+
+    Works without a network too: the Stop time is saved in any case.
+    """
+    # After the computer slept, the cached answer can be hours old. Then
+    # settle_run would think that the clock was changed.
+    fetch.clear()
+    try:
+        runs.stop_run(datetime.now(timezone.utc))
+        message = None  # the waiting card says enough
+    except OSError as err:
+        message = write_error(err)
+    except ValueError as err:  # our own messages
+        message = "error", str(err)
+    st.session_state["run_message"] = message
+
+
+def settle(key, usage, asked_at):
+    """Save the cost of a stopped run if it is time for that.
+
+    Called at every refresh, also when OpenRouter gave no answer (usage
+    is None), so that the waiting always ends.
+    The result text goes to st.session_state["run_message"].
+    Does NOT draw anything.
+    """
+    try:
+        waiting = runs.open_run()  # read first: settle_run deletes it
+    except OSError:
+        return  # run_section shows this error
+    if waiting is None or waiting["stopped"] is None:
+        return
+    try:
+        run = runs.settle_run(usage, api.key_fingerprint(key), asked_at)
+    except OSError as err:
+        st.session_state["run_message"] = write_error(err)
+        return
+    if run is None:  # still waiting, or another tab was faster
+        return
+    if run.cost is None:
+        reason = (
+            "no cost arrived in time. Runs with a free model end like this too"
+            if same_key(waiting, key)
+            else "the API key was changed while the run was waiting"
+        )
+        message = (
+            "error",
+            f"{NO_COST.capitalize()}: {reason}. "
+            "The run was saved without a cost.",
+        )
+    else:
+        message = (
+            "success",
+            f"Run finished: {format_money(run.cost)} in "
+            f"{format_duration(run.duration)} (h:mm:ss).",
+        )
     st.session_state["run_message"] = message
 
 
@@ -165,13 +231,24 @@ def handle_discard_click(run):
 
 
 def run_section(key, usage):
-    """Draw Start, or the cost so far and Stop while a run is open.
+    """Draw Start, a running run with Stop, or a run that is waiting.
 
-    If the run belongs to another API key, offers to discard it instead
-    of Stop.
+    If a running run belongs to another API key, offers to discard it
+    instead of Stop.
+    usage is None if OpenRouter gave no answer. Then there is no Start,
+    because it needs the total.
     """
-    run = runs.open_run()
-    if run is None:
+    try:
+        run = runs.open_run()
+    except OSError as err:
+        st.error(
+            f"Could not read the open run ({type(err).__name__}). "
+            "The page tries again at the next refresh."
+        )
+        return
+    if run is None and usage is None:
+        pass  # only the message below
+    elif run is None:
         field, button = st.columns([3, 1], vertical_alignment="bottom")
         field.text_input(
             "What did this run cost?",
@@ -184,28 +261,58 @@ def run_section(key, usage):
         button.button(
             "▶ start run",
             key="start_run",
-            on_click=handle_run_click,
-            args=(key, True),
+            on_click=handle_start_click,
+            args=(key,),
         )
+    elif run["stopped"]:
+        # No Start here: a second run's calls would be added to this one
+        label = f"Stopped, cost not saved yet: {escape(run['name'])}"
+        st.markdown(
+            card(label, "waiting for OpenRouter", THEME["total"]),
+            unsafe_allow_html=True,
+        )
+        shortest, longest, last = (
+            int(wait.total_seconds() // 60)
+            for wait in (runs.MIN_WAIT, runs.MAX_WAIT, runs.TOO_LATE)
+        )
+        if same_key(run, key):
+            st.caption(
+                "OpenRouter counts calls late. The cost is saved about "
+                f"{shortest} to {longest} minutes after Stop, or up to "
+                f"{last} if OpenRouter can't be reached. Keep this page open."
+            )
+            st.warning(
+                "Don't use this key until the cost is saved. "
+                "Other calls would be added to this run."
+            )
+        else:
+            st.warning(
+                "This run was started with another API key. Put that key back "
+                f"in .env and restart the app within {last} minutes after "
+                "Stop, or the run is saved without a cost."
+            )
     else:
         # escape: the name is typed text, so a "<" in it must not become
         # HTML
         since = f"{run['started'].astimezone():%H:%M}"
         label = f"Running since {since}: {escape(run['name'])}"
-        if run["key_id"] in (None, api.key_fingerprint(key)):
-            so_far = f"{format_money(max(usage - run['usage'], 0))} so far"
+        if same_key(run, key):
+            so_far = (
+                "cost so far unknown"
+                if usage is None
+                else f"{format_money(max(usage - run['usage'], 0))} so far"
+            )
             st.markdown(
                 card(label, so_far, THEME["total"]), unsafe_allow_html=True
             )
             st.button(
                 "■ stop run",
                 key="stop_run",
-                on_click=handle_run_click,
-                args=(key, False),
+                on_click=handle_stop_click,
             )
             st.caption(
-                "OpenRouter may count a call late. "
-                "Press refresh until the amount stops growing, then stop."
+                "Press stop when your last answer is complete. "
+                "The app then waits for the cost."
             )
         else:
             st.markdown(
@@ -535,6 +642,19 @@ def pace_section(info, dates, color):
     dates_section(dates)
 
 
+def page_style(color):
+    """Apply the look of the page. color is that of the limit."""
+    # Hand the Python colours to the CSS as variables: "bg" becomes
+    # --bg, and so on.
+    css_vars = "".join(
+        f"--{name}:{value};"
+        for name, value in (THEME | {"level": color}).items()
+    )
+    st.markdown(
+        f"<style>.stApp {{{css_vars}}}</style>" + CSS, unsafe_allow_html=True
+    )
+
+
 # A fragment is a part of the page that Streamlit can rerun alone, here
 # on a timer.
 @st.fragment(run_every=LIVE_SECONDS)
@@ -553,20 +673,29 @@ def main():
 
     try:
         info, fetched_at = fetch(key)
-    except requests.HTTPError as err:
-        st.error(
-            f"OpenRouter said no ({err.response.status_code}). "
-            "Check the key in .env."
-        )
-        st.stop()
     except requests.RequestException as err:
-        # Only the error type: the full text of some errors contains the
-        # API key.
-        st.error(
-            f"Could not reach OpenRouter ({type(err).__name__}). "
-            "Check your connection and the key in .env."
-        )
+        if isinstance(err, requests.HTTPError):
+            text = (
+                f"OpenRouter said no ({err.response.status_code}). "
+                "Check the key in .env."
+            )
+        else:
+            # Only the error type: the full text of some errors contains
+            # the API key.
+            text = (
+                f"Could not reach OpenRouter ({type(err).__name__}). "
+                "Check your connection and the key in .env."
+            )
+        page_style(COLORS["ok"])
+        st.error(text)
+        # The open run needs no answer: it can still be stopped, and its
+        # waiting ends.
+        settle(key, None, datetime.now(timezone.utc))
+        run_section(key, None)
         st.stop()
+
+    # Not "or 0" as below: a missing total must not look like $0
+    settle(key, info.get("usage"), fetched_at)
 
     # Live refresh would add a row every minute, so save only when
     # something changed. fetched_at (not "now") keeps an answer from
@@ -593,15 +722,7 @@ def main():
     dates = settings.load_dates()
 
     color = COLORS[level]
-    # Hand the Python colours to the CSS as variables: "bg" becomes
-    # --bg, and so on.
-    css_vars = "".join(
-        f"--{name}:{value};"
-        for name, value in (THEME | {"level": color}).items()
-    )
-    st.markdown(
-        f"<style>.stApp {{{css_vars}}}</style>" + CSS, unsafe_allow_html=True
-    )
+    page_style(color)
     st.markdown(
         '<div class="k">API usage · personal monitor</div>'
         '<div class="h1">$ openrouter-usage --watch</div>'

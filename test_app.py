@@ -3,7 +3,8 @@
 Run with:  uv run pytest
 """
 
-from datetime import date, datetime, timezone
+import json
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 import requests
@@ -38,10 +39,11 @@ def page(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "load_snapshots", lambda key_id: ([], 0))
     monkeypatch.setattr(api, "save_snapshot", lambda info, key_id, now: None)
     # Same functions, but writing to a temporary folder instead of data/
-    open_, start, finish, load = (
+    open_, start, stop, settle, load = (
         runs.open_run,
         runs.start_run,
-        runs.finish_run,
+        runs.stop_run,
+        runs.settle_run,
         runs.load_runs,
     )
     monkeypatch.setattr(
@@ -56,12 +58,13 @@ def page(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         runs,
-        "finish_run",
-        lambda usage, key_id, now: finish(usage, key_id, now, tmp_path),
+        "settle_run",
+        lambda usage, key_id, now: settle(usage, key_id, now, tmp_path),
     )
     monkeypatch.setattr(
         runs, "load_runs", lambda folder=tmp_path: load(folder)
     )
+    monkeypatch.setattr(runs, "stop_run", lambda now: stop(now, tmp_path))
     discard = runs.discard_run
     monkeypatch.setattr(
         runs, "discard_run", lambda run: discard(run, tmp_path)
@@ -85,6 +88,23 @@ def page(monkeypatch, tmp_path):
     )
     settings.save_dates(date(2026, 12, 1), date(2027, 3, 5))
     return AppTest.from_file("app.py", default_timeout=20)
+
+
+def use_total(monkeypatch, usage):
+    """Let the fake OpenRouter report another total from now on."""
+    monkeypatch.setattr(
+        api, "get_key_info", lambda key: INFO | {"usage": usage}
+    )
+
+
+def refresh_after(page, tmp_path, minutes):
+    """Refresh the page as if Stop was pressed some minutes ago."""
+    file = tmp_path / runs.OPEN_RUN_FILE
+    saved = json.loads(file.read_text())
+    stopped = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+    file.write_text(json.dumps(saved | {"stopped_utc": stopped.isoformat()}))
+    st.cache_data.clear()
+    page.run()
 
 
 def page_text(page):
@@ -130,48 +150,63 @@ def test_zero_limit_is_shown_as_a_limit(page, monkeypatch):
     assert "none set" not in page_text(page)
 
 
-def test_start_and_stop_show_the_cost(page, monkeypatch):
+def test_cost_appears_after_waiting(page, monkeypatch, tmp_path):
     page.run()
     page.text_input(key="run_name").input("<b>quiz</b>")
     page.button(key="start_run").click().run()
     assert not page.exception
     # Typed HTML is shown as text
     assert "&lt;b&gt;quiz&lt;/b&gt;" in page_text(page)
-    # The total grows during the run. Stop must ask again, not use the
-    # cached answer.
-    monkeypatch.setattr(
-        api,
-        "get_key_info",
-        lambda key: INFO | {"usage": INFO["usage"] + 0.0031},
-    )
     page.button(key="stop_run").click().run()
+    assert not page.exception and not page.success
+    assert "waiting for OpenRouter" in page_text(page)
+    assert "&lt;b&gt;quiz&lt;/b&gt;" in page_text(page)
+    assert "Don't use this key" in page.warning[0].value
+    # A second run would mix up the costs
+    assert "start_run" not in [b.key for b in page.button]
+    use_total(monkeypatch, INFO["usage"] + 0.0031)
+    refresh_after(page, tmp_path, 1)
+    assert "waiting for OpenRouter" in page_text(page)
+    refresh_after(page, tmp_path, 4)
     assert not page.exception
     assert "$0.0031" in page.success[0].value
+    assert "<td>&lt;b&gt;quiz&lt;/b&gt;</td>" in page_text(page)
     assert page.button(key="start_run")  # ready for the next run
 
 
-def test_network_error_on_stop_keeps_the_run_open(page, monkeypatch):
+def test_no_cost_in_time_is_not_shown_as_free(page, tmp_path):
+    page.run()
+    assert "Past runs" not in page_text(page)  # no empty table
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+    refresh_after(page, tmp_path, 6)
+    assert not page.exception and not page.success
+    assert "No response from log" in page.error[0].value
+    assert '<td class="num">no response from log</td>' in page_text(page)
+    assert page.button(key="start_run")
+
+
+def test_waiting_ends_without_a_network(page, monkeypatch, tmp_path):
     page.run()
     page.button(key="start_run").click().run()
+    working = api.get_key_info
 
     def fail(key):
         raise requests.exceptions.InvalidHeader(f"Bearer {key}")
 
     monkeypatch.setattr(api, "get_key_info", fail)
     page.button(key="stop_run").click().run()
-    assert runs.open_run() is not None
+    refresh_after(page, tmp_path, 6)
+    assert "waiting for OpenRouter" in page_text(page)
+    refresh_after(page, tmp_path, 11)
+    assert any("No response from log" in e.value for e in page.error)
+    assert "start_run" not in [b.key for b in page.button]
     assert all("fake-key" not in e.value for e in page.error)
-
-
-def test_finished_run_appears_in_the_list(page):
-    page.run()
-    assert "Past runs" not in page_text(page)  # no empty table
-    page.text_input(key="run_name").input("<i>quiz</i>")
-    page.button(key="start_run").click().run()
-    page.button(key="stop_run").click().run()
-    assert not page.exception
-    assert "Past runs" in page_text(page)
-    assert "<td>&lt;i&gt;quiz&lt;/i&gt;</td>" in page_text(page)
+    assert runs.open_run() is None
+    assert runs.load_runs()[0][0].cost is None
+    monkeypatch.setattr(api, "get_key_info", working)
+    page.run()  # back online: the message is still there
+    assert "No response from log" in page.error[0].value
 
 
 def test_list_shows_only_the_newest_runs(page, monkeypatch):
@@ -199,40 +234,92 @@ def test_run_without_a_cost_is_not_shown_as_free(page, monkeypatch):
     assert "no response from log" in page.checkbox[0].label
 
 
-def test_stop_message_does_not_show_an_unknown_cost_as_free(page, monkeypatch):
-    start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+def test_run_can_be_stopped_without_a_network(page, monkeypatch):
     page.run()
     page.button(key="start_run").click().run()
-    # The run is already in the log without a cost (crash during Stop)
-    monkeypatch.setattr(
-        runs, "finish_run", lambda *args: runs.Run("quiz", start, start, None)
-    )
+
+    def fail(key):
+        raise requests.ConnectionError("no network")
+
+    monkeypatch.setattr(api, "get_key_info", fail)
+    st.cache_data.clear()
+    page.run()
+    assert "cost so far unknown" in page_text(page)
     page.button(key="stop_run").click().run()
     assert not page.exception
-    assert "no response from log" in page.success[0].value
-    assert "$0.00" not in page.success[0].value
+    assert "waiting for OpenRouter" in page_text(page)
+    assert runs.open_run()["stopped"] is not None
 
 
-def test_answer_without_a_total_changes_nothing(page, monkeypatch):
+def test_stop_asks_openrouter_again(page, monkeypatch):
     page.run()
     page.button(key="start_run").click().run()
-    monkeypatch.setattr(
-        api, "get_key_info", lambda key: INFO | {"usage": None}
-    )
+    asked = []
+
+    def counted(key):
+        asked.append(key)
+        return INFO
+
+    monkeypatch.setattr(api, "get_key_info", counted)
+    page.run()
+    assert not asked  # still the cached answer
     page.button(key="stop_run").click().run()
+    assert len(asked) == 1
+
+
+def test_unreadable_open_run_gives_a_message_not_a_crash(page, monkeypatch):
+    def locked():
+        raise PermissionError("current_run.json")
+
+    monkeypatch.setattr(runs, "open_run", locked)
+    page.run()
     assert not page.exception
-    assert "no total" in page.error[0].value
+    assert "PermissionError" in page.error[0].value
+
+
+def test_waiting_run_of_another_key_names_the_reason(
+    page, monkeypatch, tmp_path
+):
+    page.run()
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "other-key")
+    refresh_after(page, tmp_path, 6)
+    assert "another API key" in page.warning[0].value
+    refresh_after(page, tmp_path, 11)
+    assert not page.exception
+    assert "key was changed" in page.error[0].value
+
+
+def test_answer_without_a_total_is_not_a_cost(page, monkeypatch, tmp_path):
+    page.run()
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+    use_total(monkeypatch, None)
+    refresh_after(page, tmp_path, 4)
+    assert not page.exception
+    assert "waiting for OpenRouter" in page_text(page)
     assert runs.open_run()["usage"] == INFO["usage"]
 
 
-def test_unwritable_file_gives_a_message_not_a_crash(page, monkeypatch):
+def test_start_without_a_total_is_refused(page, monkeypatch):
+    page.run()
+    use_total(monkeypatch, None)
+    page.button(key="start_run").click().run()
+    assert not page.exception
+    assert "no total" in page.error[0].value
+    assert runs.open_run() is None
+
+
+@pytest.mark.parametrize("step", ["stop_run", "settle_run"])
+def test_unwritable_file_gives_a_message_not_a_crash(page, monkeypatch, step):
     page.run()
     page.button(key="start_run").click().run()
 
-    def locked(usage, key_id, now):
+    def locked(*args):
         raise PermissionError("runs.csv")
 
-    monkeypatch.setattr(runs, "finish_run", locked)
+    monkeypatch.setattr(runs, step, locked)
     page.button(key="stop_run").click().run()
     assert not page.exception
     assert "PermissionError" in page.error[0].value
@@ -270,7 +357,7 @@ def assert_no_secret(page):
         assert secret not in shown
 
 
-def test_screenshots_never_show_a_secret(page, monkeypatch):
+def test_screenshots_never_show_a_secret(page, monkeypatch, tmp_path):
     page.run()
     assert_no_secret(page)  # normal page
     page.text_input(key="run_name").input(f"oops {FAKE_KEY}")
@@ -278,6 +365,8 @@ def test_screenshots_never_show_a_secret(page, monkeypatch):
     # Open run, key pasted as its name
     assert_no_secret(page)
     page.button(key="stop_run").click().run()
+    assert_no_secret(page)  # waiting for the cost
+    refresh_after(page, tmp_path, 6)
     assert "[hidden key]" in page_text(page)
     assert_no_secret(page)  # list of past runs
 
@@ -311,11 +400,12 @@ def test_pasted_key_is_hidden_even_if_start_fails(page, monkeypatch):
     assert_no_secret(page)
 
 
-def test_name_field_is_empty_after_a_run(page):
+def test_name_field_is_empty_after_a_run(page, tmp_path):
     page.run()
     page.text_input(key="run_name").input("interview app")
     page.button(key="start_run").click().run()
     page.button(key="stop_run").click().run()
+    refresh_after(page, tmp_path, 6)
     assert not page.exception
     assert page.text_input(key="run_name").value == ""
 

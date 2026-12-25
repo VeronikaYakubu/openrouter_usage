@@ -200,7 +200,6 @@ def test_waiting_ends_without_a_network(page, monkeypatch, tmp_path):
     assert "waiting for OpenRouter" in page_text(page)
     refresh_after(page, tmp_path, 11)
     assert any("No response from log" in e.value for e in page.error)
-    assert "start_run" not in [b.key for b in page.button]
     assert all("fake-key" not in e.value for e in page.error)
     assert runs.open_run() is None
     assert runs.load_runs()[0][0].cost is None
@@ -291,6 +290,48 @@ def test_waiting_run_of_another_key_names_the_reason(
     assert "key was changed" in page.error[0].value
 
 
+def test_write_error_disappears_once_the_run_is_saved(
+    page, monkeypatch, tmp_path
+):
+    page.run()
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+
+    def locked(*args):
+        raise PermissionError("runs.csv")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runs, "settle_run", locked)
+        page.run()
+        assert "PermissionError" in page.error[0].value
+    # Another tab saves the run
+    (tmp_path / runs.OPEN_RUN_FILE).unlink()
+    page.run()
+    assert not page.exception and not page.error
+
+
+def test_page_opened_too_late_lists_possible_reasons(
+    page, monkeypatch, tmp_path
+):
+    page.run()
+    page.button(key="start_run").click().run()
+    page.button(key="stop_run").click().run()
+    use_total(monkeypatch, INFO["usage"] + 0.05)
+    refresh_after(page, tmp_path, 15)
+    assert "a closed page" in page.error[0].value
+
+
+def test_running_run_without_a_total_does_not_show_zero(page, monkeypatch):
+    page.run()
+    page.button(key="start_run").click().run()
+    use_total(monkeypatch, None)
+    st.cache_data.clear()
+    page.run()
+    assert not page.exception
+    assert "cost so far unknown" in page_text(page)
+    assert "$0.00 so far" not in page_text(page)
+
+
 def test_answer_without_a_total_is_not_a_cost(page, monkeypatch, tmp_path):
     page.run()
     page.button(key="start_run").click().run()
@@ -304,11 +345,15 @@ def test_answer_without_a_total_is_not_a_cost(page, monkeypatch, tmp_path):
 
 def test_start_without_a_total_is_refused(page, monkeypatch):
     page.run()
+    page.text_input(key="run_name").input("interview app")
     use_total(monkeypatch, None)
     page.button(key="start_run").click().run()
     assert not page.exception
     assert "no total" in page.error[0].value
     assert runs.open_run() is None
+    # Ready to try again
+    assert page.text_input(key="run_name").value == "interview app"
+    assert page.button(key="start_run")
 
 
 @pytest.mark.parametrize("step", ["stop_run", "settle_run"])

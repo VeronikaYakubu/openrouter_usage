@@ -170,9 +170,13 @@ def settle(key, usage, asked_at):
 
     Called at every refresh, also when OpenRouter gave no answer (usage
     is None), so that the waiting always ends.
-    The result text goes to st.session_state["run_message"].
+    The result text goes to st.session_state["run_message"], an error to
+    "settle_error".
     Does NOT draw anything.
     """
+    # Only the newest try counts: another tab may have saved the run
+    # since the last error.
+    st.session_state["settle_error"] = None
     try:
         waiting = runs.open_run()  # read first: settle_run deletes it
     except OSError:
@@ -182,13 +186,15 @@ def settle(key, usage, asked_at):
     try:
         run = runs.settle_run(usage, api.key_fingerprint(key), asked_at)
     except OSError as err:
-        st.session_state["run_message"] = write_error(err)
+        st.session_state["settle_error"] = write_error(err)
         return
     if run is None:  # still waiting, or another tab was faster
         return
     if run.cost is None:
+        # The app can't know the reason for certain, so it doesn't guess
         reason = (
-            "no cost arrived in time. Runs with a free model end like this too"
+            "no cost could be read in time. Possible reasons: a free model, "
+            "a closed page, or OpenRouter was unreachable"
             if same_key(waiting, key)
             else "the API key was changed while the run was waiting"
         )
@@ -235,8 +241,8 @@ def run_section(key, usage):
 
     If a running run belongs to another API key, offers to discard it
     instead of Stop.
-    usage is None if OpenRouter gave no answer. Then there is no Start,
-    because it needs the total.
+    usage is None if OpenRouter gave no total. Start is drawn even then,
+    or a typed name would be lost; handle_start_click refuses to start.
     """
     try:
         run = runs.open_run()
@@ -246,9 +252,7 @@ def run_section(key, usage):
             "The page tries again at the next refresh."
         )
         return
-    if run is None and usage is None:
-        pass  # only the message below
-    elif run is None:
+    if run is None:
         field, button = st.columns([3, 1], vertical_alignment="bottom")
         field.text_input(
             "What did this run cost?",
@@ -271,21 +275,19 @@ def run_section(key, usage):
             card(label, "waiting for OpenRouter", THEME["total"]),
             unsafe_allow_html=True,
         )
-        shortest, longest, last = (
-            int(wait.total_seconds() // 60)
-            for wait in (runs.MIN_WAIT, runs.MAX_WAIT, runs.TOO_LATE)
-        )
         if same_key(run, key):
+            # No numbers: OpenRouter promises no maximum
             st.caption(
-                "OpenRouter counts calls late. The cost is saved about "
-                f"{shortest} to {longest} minutes after Stop, or up to "
-                f"{last} if OpenRouter can't be reached. Keep this page open."
+                "It can take a few minutes until OpenRouter has recorded "
+                "your calls. The cost then appears here by itself. "
+                "Keep this page open."
             )
             st.warning(
                 "Don't use this key until the cost is saved. "
                 "Other calls would be added to this run."
             )
         else:
+            last = int(runs.TOO_LATE.total_seconds() // 60)
             st.warning(
                 "This run was started with another API key. Put that key back "
                 f"in .env and restart the app within {last} minutes after "
@@ -330,10 +332,11 @@ def run_section(key, usage):
                 "app. Discard deletes it."
             )
 
-    message = st.session_state.get("run_message")
-    if message:
-        kind, text = message
-        (st.success if kind == "success" else st.error)(text)
+    for field in ("run_message", "settle_error"):
+        message = st.session_state.get(field)
+        if message:
+            kind, text = message
+            (st.success if kind == "success" else st.error)(text)
 
 
 def plain(text):
@@ -784,7 +787,8 @@ def main():
         )
 
     pace_section(info, dates, color)
-    run_section(key, usage)
+    # Not `usage`: there, a missing total is already 0
+    run_section(key, info.get("usage"))
     past_runs_section()
 
     st.markdown(

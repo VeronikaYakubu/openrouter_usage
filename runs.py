@@ -24,9 +24,10 @@ RUN_FIELDS = ["name", "started_utc", "finished_utc", "cost"]
 # Written in the cost column. A word, not an empty cell: that would look
 # the same as a line that was cut off.
 UNKNOWN_COST = "unknown"
-# How long after Stop the cost is read. Delays of 1 to 2 minutes were
-# seen; OpenRouter promises no maximum.
-MIN_WAIT = timedelta(minutes=3)  # the last call may be counted late
+# How long after Stop the cost is read. Our own choice: the longest
+# delay in 5 runs was 97 s, and OpenRouter promises no maximum.
+# Keep MIN_WAIT < MAX_WAIT < TOO_LATE, or runs lose their cost.
+MIN_WAIT = timedelta(minutes=2)  # the last call may be counted late
 MAX_WAIT = timedelta(minutes=5)  # then give up if nothing was counted
 # Without a usable answer, keep trying until here. Later, the total may
 # include other spending.

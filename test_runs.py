@@ -59,8 +59,8 @@ def test_stop_without_start_is_refused(tmp_path):
     [
         # Minutes since Stop; the run started at $1.00
         (1, 1.5, False, None),  # the last call may still be missing
-        (2.9, 1.5, False, None),
-        (3, 1.5, True, 0.5),
+        (1.9, 1.5, False, None),
+        (2, 1.5, True, 0.5),
         (4.9, 1.0, False, None),  # nothing counted yet
         (4.9, None, False, None),  # OpenRouter unreachable
         (5, 1.5, True, 0.5),

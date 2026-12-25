@@ -28,7 +28,7 @@ It runs on your own computer, with your own key.
 | | |
 |---|---|
 | 🔴 **Live numbers** | Total, today, this week, this month and what is left. Refreshes every 60 s. |
-| 🧾 **Cost per run** | Press Start, use your app, press Stop. The cost follows 3 to 5 minutes later. |
+| 🧾 **Cost per run** | Press Start, use your app, press Stop. The cost follows by itself; that can take a few minutes. |
 | 🐢 **Budget pace** | Is your money moving faster than your course? |
 | 📊 **Daily spending** | The last 14 days, with your average. |
 | ⏳ **Runway** | How many days the credit lasts, and whether that is enough. |
@@ -40,7 +40,7 @@ It runs on your own computer, with your own key.
 
 Compare two models or two prompts with real numbers. Finished runs stay in a list, where you can rename or delete them.
 
-**After Stop, the app waits 3 to 5 minutes for the cost**, because OpenRouter counts calls late. Keep the page open and don't use the key for anything else during that time. [Why this matters](#how-exact-is-the-cost-of-a-run)
+**After Stop, the app waits for the cost.** It can take a few minutes until OpenRouter has recorded your calls. Keep the page open and don't use the key for anything else during that time. [Why this matters](#how-exact-is-the-cost-of-a-run)
 
 <img src="docs/images/runs.png" width="820" alt="A list of five finished runs with start, duration and cost, for example a chat app with a small model for $0.02 and with a large model for $0.24">
 
@@ -281,20 +281,22 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 **The most precise measurement:** only one person uses the key at a time, and that person makes no further API calls until the cost of the run has been recorded.
 
-**Costs arrive late.** OpenRouter does not add a call to the key's total at the moment the call ends. In two runs on 2026-12-25 the cost was still missing at Stop and was first seen 72 and 97 seconds later (the page checks only every 60 s, so the real delay may be shorter). OpenRouter's documentation mentions no delay, so there is no guaranteed maximum.
+**Costs arrive late.** OpenRouter does not add a call to the key's total at the moment the call ends. In five runs on 2026-12-25 the cost was first seen 41 to 97 seconds after Stop (the page checks only every 60 s, so the real delay may be shorter). OpenRouter's documentation mentions no delay, so there is no guaranteed maximum.
 
 So the app does not save the cost at Stop. It decides again at every refresh of the page:
 
 | Time since Stop | The total has grown | It has not grown | No usable answer (OpenRouter unreachable, another key in `.env`, or a total lower than at Start) |
 |---|---|---|---|
-| under 3 min | wait | wait | wait |
-| 3 to 5 min | save the cost | wait | wait |
+| under 2 min | wait | wait | wait |
+| 2 to 5 min | save the cost | wait | wait |
 | 5 to 10 min | save the cost | save "no response from log" | wait |
 | over 10 min | save "no response from log" | save "no response from log" | save "no response from log" |
 
 If the cost is known but `data/runs.csv` can't be written, for example because it is open in Excel, the app keeps the cost and tries again at every refresh.
 
-It waits at least 3 minutes, because the first call of a run can be counted before the last one. A call that is counted even later is missing from the cost. After 10 minutes the total may include other spending, so no cost is saved. This happens when the page was closed: the decision then waits until you open it again.
+> **The 2 minutes are our own choice, not a promise by OpenRouter.** In five runs on 2026-12-25 the cost was first seen 41 to 97 seconds after Stop. That is a small sample from one evening. If OpenRouter takes longer, a run with several calls can be saved with a cost that is **too low, without a warning**. For an important measurement, compare the cost with the Logs page of OpenRouter. To wait longer, change `MIN_WAIT` in `runs.py`, but keep it below `MAX_WAIT` (5 minutes), and `MAX_WAIT` below `TOO_LATE` (10 minutes). Otherwise runs are saved without a cost.
+
+It waits at all, even if the total has already grown, because the first call of a run can be counted before the last one. After 10 minutes the total may include other spending, so no cost is saved. This happens when the page was closed: the decision then waits until you open it again.
 
 **Costs can be mixed up.** The app does not see single calls. It sees one number, the all-time total of the key, and calculates `cost = total when the cost is saved - total at Start`. Everything that reaches the total between these two moments counts as this run, no matter who or what caused it. Example:
 
@@ -330,6 +332,7 @@ The app hides Start while a run is waiting and shows a warning, but it cannot de
 <details>
 <summary>Show all changes</summary>
 
+- **2026-12-25:** the shortest wait after Stop is 2 minutes instead of 3, based on five measured runs. The known limits explain the risk. The page itself gives no exact time, because OpenRouter promises none.
 - **2026-12-25:** after Stop the app waits 3 to 5 minutes for the cost, because reading it at once gave $0.00. `finish_run` became `stop_run` (saves the time) and `settle_run` (decides at every refresh). There is no loop, and the time limit is kept in the file, so waiting always ends once the page is open. Only one browser tab at a time can change the run files, and an open run stays visible without a network. A total lower than at Start no longer deletes the run.
 - **2026-12-25:** a run can have no known cost (`unknown` in the log, "no response from log" on the page), so that it never looks like a free run. First part of waiting for the cost after Stop. The known limits now explain late costs and mixups.
 - **2026-12-23:** first try on a real Windows 11 computer. Smart App Control blocked uv's Python, so the quick start explains how to use the signed one.

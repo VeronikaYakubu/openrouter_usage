@@ -61,6 +61,31 @@ def test_free_run_and_empty_name(tmp_path):
     assert run.cost == 0 and run.name == "unnamed run"
 
 
+def test_unknown_cost_is_kept_apart_from_a_free_run(tmp_path):
+    path = tmp_path / runs.RUNS_FILE
+    unknown = runs.Run("late log", START, STOP, None)
+    free = runs.Run("free model", STOP, STOP, 0.0)
+    runs.append_run(unknown, path)
+    runs.append_run(free, path)
+    line = path.read_text(encoding="utf-8").splitlines()[1]
+    assert line.endswith(",unknown")
+    assert runs.load_runs(tmp_path) == ([free, unknown], 0)
+
+
+def test_empty_cost_counts_as_damage(tmp_path):
+    times = f"{START.isoformat()},{STOP.isoformat()}"
+    # Cut off just before the cost
+    (tmp_path / runs.RUNS_FILE).write_text(f"quiz,{times},")
+    assert runs.load_runs(tmp_path) == ([], 1)
+
+
+def test_run_without_a_cost_can_be_renamed(tmp_path):
+    run = runs.Run("late log", START, STOP, None)
+    runs.append_run(run, tmp_path / runs.RUNS_FILE)
+    assert runs.rename_run(run, "quiz", tmp_path)
+    assert runs.load_runs(tmp_path) == ([run._replace(name="quiz")], 0)
+
+
 def test_log_is_newest_first_and_keeps_special_characters(tmp_path):
     names = ["first, with comma", 'second "Übung"']
     for begin, name in zip([START - timedelta(hours=1), START], names):

@@ -189,6 +189,30 @@ def test_list_shows_only_the_newest_runs(page, monkeypatch):
     assert "runs.csv" in page.warning[0].value  # the damaged line is reported
 
 
+def test_run_without_a_cost_is_not_shown_as_free(page, monkeypatch):
+    start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+    past = [runs.Run("late log", start, start, None)]
+    monkeypatch.setattr(runs, "load_runs", lambda: (past, 0))
+    page.run()
+    assert not page.exception
+    assert '<td class="num">no response from log</td>' in page_text(page)
+    assert "no response from log" in page.checkbox[0].label
+
+
+def test_stop_message_does_not_show_an_unknown_cost_as_free(page, monkeypatch):
+    start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+    page.run()
+    page.button(key="start_run").click().run()
+    # The run is already in the log without a cost (crash during Stop)
+    monkeypatch.setattr(
+        runs, "finish_run", lambda *args: runs.Run("quiz", start, start, None)
+    )
+    page.button(key="stop_run").click().run()
+    assert not page.exception
+    assert "no response from log" in page.success[0].value
+    assert "$0.00" not in page.success[0].value
+
+
 def test_answer_without_a_total_changes_nothing(page, monkeypatch):
     page.run()
     page.button(key="start_run").click().run()

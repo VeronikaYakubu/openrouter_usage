@@ -40,6 +40,8 @@ It runs on your own computer, with your own key.
 
 Compare two models or two prompts with real numbers. Finished runs stay in a list, where you can rename or delete them.
 
+**Before you press Stop**, wait until the amount "so far" has stopped growing for about 2 minutes: OpenRouter counts calls late. Don't use the key for anything else during that time. [Why this matters](#how-exact-is-the-cost-of-a-run)
+
 <img src="docs/images/runs.png" width="820" alt="A list of five finished runs with start, duration and cost, for example a chat app with a small model for $0.02 and with a large model for $0.24">
 
 ### Where does the money go?
@@ -203,6 +205,7 @@ usage_api.py  (logic, no Streamlit)          app.py  (web interface)
 | `rewrite_log(selected, change, data_dir)` | runs, a function that changes one line | number of lines changed; shared by delete and rename | change any other line |
 | `hide_secrets(text)` | any text | the text with `[hidden key]` in place of keys, shortened keys and fingerprints | recognise very short pieces of a key |
 | `clean_name(text)` | typed text | a name without secrets, at most 200 characters, or "unnamed run" | change the name of a saved run |
+| `cost_text(cost, money)` | $ or None, a function that formats money | the cost as text, or "no response from log" for None | show an unknown cost as $0.00 |
 | `load_runs()` | the run log | (runs newest first, number of damaged lines skipped) | repair the file |
 | `topup_state(info)` | API answer | `None`, `"soon"` (from 80% used) or `"now"` | raise a flag for a limit that refills by itself |
 | `course_progress(start, end)` | first and last day | (days passed, total days, share); `ValueError` if the end is not later | load the dates |
@@ -269,19 +272,46 @@ Status: written for WSL first. The macOS and Windows hooks have not been tried o
 
 ## Known limits
 
+### How exact is the cost of a run?
+
+**The most precise measurement:** only one person uses the key at a time, and that person makes no further API calls until the cost of the run has been recorded.
+
+**Costs arrive late.** OpenRouter does not add a call to the key's total at the moment the call ends. In two runs on 2026-12-25 the cost was still missing at Stop and was first seen 72 and 97 seconds later (the page checks only every 60 s, so the real delay may be shorter). OpenRouter's documentation mentions no delay, so there is no guaranteed maximum. If you press Stop too early, the cost is too low, or even $0.00.
+
+**Costs can be mixed up.** The app does not see single calls. It sees one number, the all-time total of the key, and calculates `cost = total at Stop - total at Start`. Everything that reaches the total between these two moments counts as this run, no matter who or what caused it. Example:
+
+| Time | What happens | Total of the key |
+|---|---|---|
+| 12:00 | Start run A | $1.000 |
+| 12:01 | Run A makes a call for $0.005, not counted yet | $1.000 |
+| 12:02 | You make call B for $0.020, not meant for run A | $1.000 |
+| 12:04 | OpenRouter has counted both calls | $1.025 |
+| 12:05 | Stop run A: the app saves **$0.025 instead of $0.005** | $1.025 |
+
+The same happens in three other cases:
+
+- Another person or another app uses the same key during the run.
+- A call made shortly **before** Start is counted after Start: it is added to the new run.
+- You stop run A too early and start run B: the late cost of A is added to B.
+
+The app cannot detect a mixup, because the total does not say where the money came from. Your total spending is still correct; only the split between runs is wrong.
+
+**A run without a cost** has the cost `unknown` in `data/runs.csv` and shows "no response from log" in the list, never $0.00. The app does not save such runs by itself yet: that comes with the planned step that waits for the cost after Stop.
+
+### Other limits
+
 - The chart can only estimate which day money was spent on when the app was closed for several days.
 - Live update works only while the page is open: every 60 s, with a 55 s cache. The refresh button clears the cache.
 - `usage_daily` resets at midnight UTC (not at midnight where you live), so "today" follows UTC days.
 - After changing `.env`, restart the app: a running app keeps the old key.
 - If the limit resets (for example monthly), the runway ignores the refill and can look too short.
-- A run's cost includes everything that used the key between Start and Stop, also other apps.
-- OpenRouter may count a call late (delay not measured yet). Stopping too early gives a cost that is too low.
 
 ## Design log (newest first)
 
 <details>
 <summary>Show all changes</summary>
 
+- **2026-12-25:** a run can have no known cost (`unknown` in the log, "no response from log" on the page), so that it never looks like a free run. First part of waiting for the cost after Stop. The known limits now explain late costs and mixups.
 - **2026-12-23:** first try on a real Windows 11 computer. Smart App Control blocked uv's Python, so the quick start explains how to use the signed one.
 - **2026-12-23:** code formatted to PEP 8 with `ruff` (79 characters per line, 72 for comments).
 - **2026-12-23:** JetBrains Mono for the whole page. The font files are in the project, so opening the page contacts no font service.

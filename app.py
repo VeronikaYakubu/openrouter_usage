@@ -58,6 +58,7 @@ LIVE_SECONDS = 60  # how often the open page refreshes itself
 # A bit shorter, so each refresh finds the old answer expired
 CACHE_SECONDS = 55
 RUNS_SHOWN = 10  # older runs stay in data/runs.csv
+NO_COST = "no response from log"  # shown for a run without a known cost
 
 
 @st.cache_data(ttl=CACHE_SECONDS, show_spinner=False)
@@ -116,7 +117,7 @@ def handle_run_click(key, starting):
             run = runs.finish_run(usage, api.key_fingerprint(key), asked_at)
             message = (
                 "success",
-                f"Run finished: {format_money(run.cost)} in "
+                f"Run finished: {cost_text(run.cost)} in "
                 f"{format_duration(run.duration)} (h:mm:ss).",
             )
     except requests.RequestException as err:
@@ -301,10 +302,12 @@ def manage_runs_section(past):
             for run in past
         ]
         with st.container(height=260 if len(past) > 6 else "content"):
+            # "${:.4f}".format: always 4 decimals, to tell runs apart
             ticks = [
                 st.checkbox(
                     f"{run.started.astimezone():%d %b, %H:%M} · "
-                    f"{plain(run.name)} · {plain(f'${run.cost:.4f}')}",
+                    f"{plain(run.name)} · "
+                    f"{plain(cost_text(run.cost, '${:.4f}'.format))}",
                     key=key,
                 )
                 for run, key in zip(past, keys)
@@ -375,6 +378,15 @@ def manage_runs_section(past):
             )
 
 
+def cost_text(cost, money=format_money):
+    """Return a run's cost as text, or NO_COST if it is unknown.
+
+    In: $ or None; money, the function that formats a known cost.
+    format_money alone would show None as $0.00, like a free run.
+    """
+    return NO_COST if cost is None else money(cost)
+
+
 def past_runs_section():
     """Draw the newest RUNS_SHOWN finished runs as a table.
 
@@ -391,7 +403,7 @@ def past_runs_section():
         f"<tr><td>{escape(run.name)}</td>"
         f"<td>{run.started.astimezone():%d %b, %H:%M}</td>"
         f'<td class="num">{format_duration(run.duration)}</td>'
-        f'<td class="num">{format_money(run.cost)}</td></tr>'
+        f'<td class="num">{cost_text(run.cost)}</td></tr>'
         for run in past[:RUNS_SHOWN]
     )
     st.markdown(

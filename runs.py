@@ -17,16 +17,23 @@ DATA_DIR = Path(__file__).parent / "data"
 OPEN_RUN_FILE = "current_run.json"  # exists only between Start and Stop
 RUNS_FILE = "runs.csv"
 RUN_FIELDS = ["name", "started_utc", "finished_utc", "cost"]
+# Written in the cost column. A word, not an empty cell: that would look
+# the same as a line that was cut off.
+UNKNOWN_COST = "unknown"
 MAX_NAME = 200  # characters; stops a whole prompt pasted by mistake
 
 
 class Run(NamedTuple):
-    """One finished run. cost is in $."""
+    """One finished run.
+
+    cost is in $, or None if OpenRouter never reported one. None is not
+    0: an unknown cost must not look like a free run.
+    """
 
     name: str
     started: datetime
     finished: datetime
-    cost: float
+    cost: float | None
 
     @property
     def duration(self):
@@ -112,7 +119,7 @@ def append_run(run, path):
             run.name,
             run.started.isoformat(timespec="seconds"),
             run.finished.isoformat(timespec="seconds"),
-            run.cost,
+            UNKNOWN_COST if run.cost is None else run.cost,
         ]
     )
     write_in_one_step(path, old + text.getvalue().encode("utf-8"))
@@ -230,7 +237,8 @@ def discard_run(run, data_dir=DATA_DIR):
 def parse_run(row):
     """Turn one line of the log into a Run, or None if damaged.
 
-    In: the line as a list of texts.
+    In: the line as a list of texts. The cost UNKNOWN_COST becomes None;
+    an empty cost is damage.
     """
     try:
         name, started, finished, cost = row[:4]
@@ -238,7 +246,7 @@ def parse_run(row):
             hide_secrets(name),
             datetime.fromisoformat(started),
             datetime.fromisoformat(finished),
-            float(cost),
+            None if cost == UNKNOWN_COST else float(cost),
         )
     except ValueError:  # too few columns, or text that isn't a date/number
         return None
